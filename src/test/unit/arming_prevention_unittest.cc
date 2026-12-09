@@ -32,6 +32,7 @@ extern "C" {
 
     #include "fc/controlrate_profile.h"
     #include "fc/core.h"
+    #include "fc/operator_control.h"
     #include "fc/rc_controls.h"
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
@@ -120,7 +121,16 @@ bool simulationHaveRx = false;
 
 #include "gtest/gtest.h"
 
-TEST(ArmingPreventionTest, CalibrationPowerOnGraceAngleThrottleArmSwitch)
+class ArmingPreventionTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+        operatorControlInit(rcData);
+    }
+};
+
+TEST_F(ArmingPreventionTest, CalibrationPowerOnGraceAngleThrottleArmSwitch)
 {
     // given
     simulationTime = 0;
@@ -211,7 +221,7 @@ TEST(ArmingPreventionTest, CalibrationPowerOnGraceAngleThrottleArmSwitch)
     EXPECT_FALSE(isArmingDisabled());
 }
 
-TEST(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
+TEST_F(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
 {
     // given
     simulationTime = 0;
@@ -287,7 +297,7 @@ TEST(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
     EXPECT_FALSE(isArmingDisabled());
 }
 
-TEST(ArmingPreventionTest, Prearm)
+TEST_F(ArmingPreventionTest, Prearm)
 {
     // given
     simulationTime = 0;
@@ -333,7 +343,7 @@ TEST(ArmingPreventionTest, Prearm)
     EXPECT_FALSE(isArmingDisabled());
 }
 
-TEST(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
+TEST_F(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
 {
     // given
     simulationTime = 30e6; // 30 seconds after boot
@@ -398,7 +408,7 @@ TEST(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
     EXPECT_EQ(0, getArmingDisableFlags());
 }
 
-TEST(ArmingPreventionTest, In3DModeAllowArmingWhenEnteringThrottleDeadband)
+TEST_F(ArmingPreventionTest, In3DModeAllowArmingWhenEnteringThrottleDeadband)
 {
     // given
     simulationFeatureFlags = FEATURE_3D; // Using 3D mode
@@ -461,7 +471,7 @@ TEST(ArmingPreventionTest, In3DModeAllowArmingWhenEnteringThrottleDeadband)
     EXPECT_EQ(0, getArmingDisableFlags());
 }
 
-TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionApplies)
+TEST_F(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionApplies)
 {
     // given
     simulationFeatureFlags = FEATURE_3D; // Using 3D mode
@@ -562,7 +572,7 @@ TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionAp
     EXPECT_EQ(0, getArmingDisableFlags());
 }
 
-TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingConditionApplies)
+TEST_F(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingConditionApplies)
 {
     // given
     simulationFeatureFlags = FEATURE_3D; // Using 3D mode
@@ -656,7 +666,7 @@ TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingCondit
     EXPECT_EQ(0, getArmingDisableFlags());
 }
 
-TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
+TEST_F(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
 {
     // given
     simulationFeatureFlags = 0;
@@ -768,7 +778,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
     EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXGPSRESCUE));
 }
 
-TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
+TEST_F(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
 {
     // given
     simulationFeatureFlags = 0;
@@ -882,7 +892,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
     EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXGPSRESCUE));
 }
 
-TEST(ArmingPreventionTest, ParalyzeOnAtBoot)
+TEST_F(ArmingPreventionTest, ParalyzeOnAtBoot)
 {
     // given
     simulationFeatureFlags = 0;
@@ -926,7 +936,7 @@ TEST(ArmingPreventionTest, ParalyzeOnAtBoot)
     EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXPARALYZE));
 }
 
-TEST(ArmingPreventionTest, Paralyze)
+TEST_F(ArmingPreventionTest, Paralyze)
 {
     // given
     simulationFeatureFlags = 0;
@@ -1055,6 +1065,101 @@ TEST(ArmingPreventionTest, Paralyze)
     EXPECT_EQ(ARMING_DISABLED_PARALYZE, getArmingDisableFlags());
     EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXPARALYZE));
     EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
+}
+
+class UpnGoArmingTest : public ::testing::Test {
+protected:
+    pidProfile_t pidProfile = {};
+    controlRateConfig_t rateProfile = {};
+
+    void SetUp() override
+    {
+        simulationTime = 30000000;
+        simulationFeatureFlags = 0;
+        simulationHaveRx = false;
+        gyroCalibDone = true;
+        mockIsUpright = true;
+        sensorsSet(SENSOR_GYRO | SENSOR_ACC);
+        DISABLE_ARMING_FLAG(ARMED);
+        unsetArmingDisabled(getArmingDisableFlags());
+        resetTryingToArm();
+        flightModeFlags = 0;
+        boxBitmask_t empty = {};
+        rcModeUpdate(&empty);
+        for (unsigned i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+            memset(modeActivationConditionsMutable(i), 0, sizeof(modeActivationCondition_t));
+        }
+        auto arm = modeActivationConditionsMutable(0);
+        arm->modeId = BOXARM;
+        arm->auxChannelIndex = 0;
+        arm->range.startStep = CHANNEL_VALUE_TO_STEP(1750);
+        arm->range.endStep = CHANNEL_VALUE_TO_STEP(2100);
+        auto horizon = modeActivationConditionsMutable(1);
+        *horizon = *arm;
+        horizon->modeId = BOXHORIZON;
+        horizon->auxChannelIndex = 1;
+        rcControlsInit();
+        rxConfigMutable()->mincheck = 1050;
+        rxConfigMutable()->midrc = 1500;
+        failsafeConfigMutable()->failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+        currentPidProfile = &pidProfile;
+        currentControlRateProfile = &rateProfile;
+        memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+        operatorControlConfigMutable()->upnGoEnabled = 1;
+        operatorControlInit(rcData);
+        operatorControlUpdate(30000, false, false, nullptr, 0, 885, 2115, 100);
+        operatorControlApply(rcData, false);
+        updateActivatedModes();
+        setArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
+    }
+};
+
+TEST_F(UpnGoArmingTest, ArmsWithoutRxWhenHorizonAndSensorsAreReady)
+{
+    ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+    tryArm();
+    EXPECT_TRUE(ARMING_FLAG(ARMED)) << getArmingDisableFlags();
+    EXPECT_EQ(UPNGO_CLIMBING, operatorControlState());
+    operatorControlApply(rcData, false);
+    EXPECT_FLOAT_EQ(rcUsToNorm(1650), rcData[THROTTLE]);
+}
+
+TEST_F(UpnGoArmingTest, DoesNotBypassCalibrationOrCli)
+{
+    gyroCalibDone = false;
+    tryArm();
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_NE(0U, getArmingDisableFlags() & ARMING_DISABLED_CALIBRATING);
+    gyroCalibDone = true;
+    setArmingDisabled(ARMING_DISABLED_CLI);
+    tryArm();
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_NE(0U, getArmingDisableFlags() & ARMING_DISABLED_CLI);
+}
+
+TEST_F(UpnGoArmingTest, RequiresAccelerometerAndHorizon)
+{
+    sensorsClear(SENSOR_ACC);
+    tryArm();
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    sensorsSet(SENSOR_ACC);
+    rcData[AUX2] = rcUsToNorm(1000);
+    updateActivatedModes();
+    tryArm();
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(UpnGoArmingTest, UnselectedMltPreventsPilotArm)
+{
+    operatorControlConfigMutable()->upnGoEnabled = 0;
+    auto &rule = operatorControlConfigMutable()->rules[0];
+    rule.auxChannelIndex = 2;
+    rule.range.startStep = CHANNEL_VALUE_TO_STEP(1500);
+    rule.range.endStep = CHANNEL_VALUE_TO_STEP(1700);
+    operatorControlInit(rcData);
+    unsetArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
+    tryArm();
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
 }
 
 // STUBS

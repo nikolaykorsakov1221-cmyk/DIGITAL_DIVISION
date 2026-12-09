@@ -54,8 +54,8 @@ PG_RESET_TEMPLATE(vtxConfig_t, vtxConfig,
     .halfDuplex = true
 );
 
-// Latched on first arm and intentionally never cleared for the rest of the session, so band
-// and channel can no longer be changed by switch once the craft has been armed. STATIC_UNIT_TESTED
+// Latched on first arm for stick commands and stock switch rules. The custom build
+// allows switch rules after arming. STATIC_UNIT_TESTED
 // (still 'static' in firmware builds) so unit tests can reset it between cases.
 STATIC_UNIT_TESTED uint8_t locked = 0;
 
@@ -121,7 +121,10 @@ void vtxUpdateActivatedChannel(void)
             const vtxChannelActivationCondition_t *vtxChannelActivationCondition = &vtxConfig()->vtxChannelActivationConditions[index];
 
             if (isRangeActive(vtxChannelActivationCondition->auxChannelIndex, &vtxChannelActivationCondition->range)) {
-                if (!locked) {
+#if !ENABLE_OPERATOR_CONTROL
+                if (!locked)
+#endif
+                {
                     if (vtxChannelActivationCondition->band > 0) {
                         vtxSettingsConfigMutable()->band = vtxChannelActivationCondition->band;
                     }

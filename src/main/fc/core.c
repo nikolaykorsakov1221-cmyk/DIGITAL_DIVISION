@@ -57,6 +57,9 @@
 #include "fc/rc_adjustments.h"
 #include "fc/rc_controls.h"
 #include "fc/runtime_config.h"
+#if ENABLE_OPERATOR_CONTROL
+#include "fc/operator_control.h"
+#endif
 #include "fc/stats.h"
 
 #include "flight/failsafe.h"
@@ -589,6 +592,9 @@ void disarm(flightLogDisarmReason_e reason)
             ENABLE_ARMING_FLAG(WAS_EVER_ARMED);
         }
         DISABLE_ARMING_FLAG(ARMED); // disarm now
+#if ENABLE_OPERATOR_CONTROL
+        operatorControlOnDisarm();
+#endif
         lastDisarmTimeUs = micros();
         launchWingDisarm();
 
@@ -636,6 +642,11 @@ void disarm(flightLogDisarmReason_e reason)
 
 void tryArm(void)
 {
+#if ENABLE_OPERATOR_CONTROL
+    if (!operatorControlAllowsPilot() && !operatorControlWantsArm()) {
+        return;
+    }
+#endif
     if (armingConfig()->gyro_cal_on_first_arm) {
         gyroStartCalibration(true);
     }
@@ -643,7 +654,24 @@ void tryArm(void)
     updateArmingStatus();
     // set or clear armingDisabled flags, while arming is requested, whether armed or disarmed,
 
-    if (!isArmingDisabled()) {
+    armingDisableFlags_e blockingFlags = getArmingDisableFlags();
+#if ENABLE_OPERATOR_CONTROL
+    if (operatorControlWantsArm()) {
+        // Only the deliberate absence of a transmitter is exempted.
+        blockingFlags &= ~(ARMING_DISABLED_RX_FAILSAFE | ARMING_DISABLED_NOT_DISARMED | ARMING_DISABLED_ARM_SWITCH);
+#ifdef USE_ACC
+        if (!sensors(SENSOR_ACC) || !IS_RC_MODE_ACTIVE(BOXHORIZON)
+            || IS_RC_MODE_ACTIVE(BOXANGLE) || IS_RC_MODE_ACTIVE(BOXCRASHFLIP)
+            || IS_RC_MODE_ACTIVE(BOXLAUNCHCONTROL) || IS_RC_MODE_ACTIVE(BOXPASSTHRU)
+            || featureIsEnabled(FEATURE_3D) || isFixedWing()) {
+            return;
+        }
+#else
+        return;
+#endif
+    }
+#endif
+    if (!blockingFlags) {
         if (ARMING_FLAG(ARMED)) {
             return;
             // don't allow arming if there are active armingDisabled flags or already armed
@@ -701,6 +729,9 @@ if (isMotorProtocolDshot()) {
         // on mid-air.
         launchWingArm();
         ENABLE_ARMING_FLAG(ARMED);  // ***ARM NOW ***
+#if ENABLE_OPERATOR_CONTROL
+        operatorControlOnArmed(millis());
+#endif
 
 #ifdef USE_RC_STATS
         NotifyRcStatsArming();
@@ -1042,6 +1073,10 @@ void processRxModes(timeUs_t currentTimeUs)
         && !FLIGHT_MODE(GPS_RESCUE_MODE)  // disable auto-disarm when GPS Rescue is active
         && !flightPlanNavIsRescuePlanActive()  // ... or a plan rescue / fallback descent is flying
         && !flightPlanNavIsRescueDescentActive()
+#if ENABLE_OPERATOR_CONTROL
+        && operatorControlAllowsPilot()
+        && (failsafeIsReceivingRxData() || !operatorControlConfig()->stage1Forever)
+#endif
     ) {
         if (isUsingSticksForArming()) {
             if (throttleStatus == THROTTLE_LOW) {
@@ -1091,13 +1126,23 @@ void processRxModes(timeUs_t currentTimeUs)
 
     updateActivatedModes();
 
+#if ENABLE_OPERATOR_CONTROL
+    if (operatorControlWantsArm()) {
+        tryArm();
+    }
+#endif
+
 #ifdef USE_DSHOT
     if (crashFlipModeActive) {
         beeper(BEEPER_CRASHFLIP_MODE);
     }
 #endif
 
-    if (!cliMode && !(IS_RC_MODE_ACTIVE(BOXPARALYZE) && !ARMING_FLAG(ARMED))) {
+    if (!cliMode && !(IS_RC_MODE_ACTIVE(BOXPARALYZE) && !ARMING_FLAG(ARMED))
+#if ENABLE_OPERATOR_CONTROL
+        && operatorControlAllowsPilot()
+#endif
+    ) {
         processRcAdjustments(currentControlRateProfile);
     }
 
@@ -1129,6 +1174,9 @@ void processRxModes(timeUs_t currentTimeUs)
     // GPS_RESCUE_MODE controller. (With ENABLE_RESCUE_PLAN both are flown as an
     // autopilot rescue mission instead - staged below and in failsafe.c.)
     if (ARMING_FLAG(ARMED) && gpsRescueIsConfigured()
+#if ENABLE_OPERATOR_CONTROL
+        && !operatorControlIsAutonomous()
+#endif
         && (IS_RC_MODE_ACTIVE(BOXGPSRESCUE)
         || (failsafeIsActive() && failsafeConfig()->failsafe_procedure == FAILSAFE_PROCEDURE_GPS_RESCUE))) {
         if (!FLIGHT_MODE(GPS_RESCUE_MODE)) {
@@ -1169,7 +1217,11 @@ void processRxModes(timeUs_t currentTimeUs)
     bool rescueDescentRequest = false;
     static bool rescueSwitchStaged = false;
     static bool rescueSwitchDescending = false;
-    if (ARMING_FLAG(ARMED) && IS_RC_MODE_ACTIVE(BOXGPSRESCUE) && !failsafeIsActive()) {
+    if (ARMING_FLAG(ARMED) && IS_RC_MODE_ACTIVE(BOXGPSRESCUE) && !failsafeIsActive()
+#if ENABLE_OPERATOR_CONTROL
+        && !operatorControlIsAutonomous()
+#endif
+    ) {
         if (!rescueSwitchStaged) {
             rescueSwitchStaged = flightPlanNavStageRescuePlan();
         }
@@ -1199,6 +1251,11 @@ void processRxModes(timeUs_t currentTimeUs)
     } else {
         autopilotRequested = FLIGHT_MODE(AUTOPILOT_MODE);
     }
+#if ENABLE_OPERATOR_CONTROL
+    if (operatorControlIsAutonomous()) {
+        autopilotRequested = false;
+    }
+#endif
 
     // Before the hold modes: AUTOPILOT_MODE activates both, so they must see
     // its state from the same cycle.
@@ -1269,6 +1326,10 @@ void processRxModes(timeUs_t currentTimeUs)
 #ifdef USE_ALTITUDE_HOLD
     // only if armed; can coexist with position hold
     if (ARMING_FLAG(ARMED)
+#if ENABLE_OPERATOR_CONTROL
+        // UpnGo uses the specified throttle values, including during landing.
+        && !operatorControlIsAutonomous()
+#endif
         // and not in GPS_RESCUE_MODE, to give it priority over Altitude Hold
         && !FLIGHT_MODE(GPS_RESCUE_MODE)
         && !launchOwnsAircraft()
@@ -1296,6 +1357,9 @@ void processRxModes(timeUs_t currentTimeUs)
 #ifdef USE_POSITION_HOLD
     // only if armed; can coexist with altitude hold
     if (ARMING_FLAG(ARMED)
+#if ENABLE_OPERATOR_CONTROL
+        && !operatorControlIsAutonomous()
+#endif
         // and not in GPS_RESCUE_MODE, to give it priority over Position Hold
         && !FLIGHT_MODE(GPS_RESCUE_MODE)
         && !launchOwnsAircraft()

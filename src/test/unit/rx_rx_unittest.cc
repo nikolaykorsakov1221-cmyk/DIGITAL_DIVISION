@@ -27,6 +27,7 @@ extern "C" {
     #include "build/debug.h"
     #include "drivers/io.h"
     #include "fc/rc_controls.h"
+    #include "fc/operator_control.h"
     #include "fc/runtime_config.h"
     #include "flight/failsafe.h"
     #include "rx/rx.h"
@@ -206,6 +207,128 @@ TEST(RxTest, TestInvalidFlightChannels)
 }
 #endif
 
+static uint32_t testMillis;
+static float incoming[MAX_SUPPORTED_RC_CHANNEL_COUNT];
+static uint8_t incomingStatus;
+static bool stage2Active;
+
+class OperatorRxTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        testMillis = 1000;
+        stage2Active = false;
+        memset(&rcModeActivationMask, 0, sizeof(rcModeActivationMask));
+        memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+        memset(rxConfigMutable(), 0, sizeof(rxConfig_t));
+        rxConfigMutable()->midrc = 1500;
+        rxConfigMutable()->rx_min_usec = 885;
+        rxConfigMutable()->rx_max_usec = 2115;
+        rxConfigMutable()->max_aux_channel = 12;
+        failsafeConfigMutable()->failsafe_recovery_delay = 1;
+        failsafeConfigMutable()->failsafe_throttle = 1550;
+        for (unsigned i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
+            rxConfigMutable()->rcmap[i] = i;
+        }
+        for (unsigned i = 0; i < NON_AUX_CHANNEL_COUNT; i++) {
+            rxChannelRangeConfigsMutable(i)->min = 1000;
+            rxChannelRangeConfigsMutable(i)->max = 2000;
+        }
+        for (unsigned i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
+            incoming[i] = 1500;
+            rxFailsafeChannelConfigsMutable(i)->mode = RX_FAILSAFE_MODE_HOLD;
+        }
+        rxFailsafeChannelConfigsMutable(THROTTLE)->mode = RX_FAILSAFE_MODE_SET;
+        rxFailsafeChannelConfigsMutable(THROTTLE)->step = CHANNEL_VALUE_TO_RXFAIL_STEP(1300);
+        auto &rule = operatorControlConfigMutable()->rules[0];
+        rule.auxChannelIndex = 1;
+        rule.range.startStep = CHANNEL_VALUE_TO_STEP(1500);
+        rule.range.endStep = CHANNEL_VALUE_TO_STEP(1700);
+        rxRuntimeState.channelCount = 16;
+        rxInit();
+        rxRuntimeState.rxProvider = RX_PROVIDER_SERIAL;
+        rxRuntimeState.rcReadRawFn = [](const rxRuntimeState_t *, uint8_t channel) { return incoming[channel]; };
+        rxRuntimeState.rcFrameStatusFn = [](rxRuntimeState_t *) { return incomingStatus; };
+    }
+
+    void frame(uint32_t now, uint8_t status = RX_FRAME_COMPLETE)
+    {
+        testMillis = now;
+        incomingStatus = status;
+        rxFrameCheck(now * 1000, 10000);
+        calculateRxChannelsAndUpdateFailsafe(now * 1000);
+    }
+};
+
+TEST_F(OperatorRxTest, LiveSelectorReleasesAllHeldChannels)
+{
+    incoming[THROTTLE] = 1650;
+    incoming[AUX1] = 1900;
+    frame(1010);
+    float held[MAX_SUPPORTED_RC_CHANNEL_COUNT];
+    memcpy(held, rcData, sizeof(held));
+    for (unsigned i = 0; i < 16; i++) {
+        incoming[i] = 1100 + i * 20;
+    }
+    incoming[AUX2] = 1000;
+    frame(1020);
+    for (unsigned i = 0; i < 16; i++) {
+        EXPECT_FLOAT_EQ(held[i], rcData[i]) << i;
+    }
+    incoming[AUX2] = 1600;
+    frame(1030);
+    for (unsigned i = 0; i < 16; i++) {
+        EXPECT_FLOAT_EQ(rcUsToNorm(incoming[i]), rcData[i]) << i;
+    }
+}
+
+TEST_F(OperatorRxTest, ReceiverFailsafeFramesLeadToConfiguredStage1)
+{
+    incoming[THROTTLE] = 1650;
+    frame(1010);
+    incoming[THROTTLE] = 2000;
+    frame(1100, RX_FRAME_COMPLETE | RX_FRAME_FAILSAFE);
+    EXPECT_FLOAT_EQ(rcUsToNorm(1650), rcData[THROTTLE]);
+    frame(1400, RX_FRAME_COMPLETE | RX_FRAME_FAILSAFE);
+    EXPECT_FLOAT_EQ(rcUsToNorm(1300), rcData[THROTTLE]);
+    EXPECT_FALSE(rxAreFlightChannelsValid());
+}
+
+TEST_F(OperatorRxTest, InvalidFlightChannelCannotLeakOtherCommands)
+{
+    incoming[THROTTLE] = 1650;
+    frame(1010);
+    incoming[ROLL] = 0;
+    incoming[THROTTLE] = 2000;
+    incoming[AUX2] = 1000;
+    frame(1020);
+    EXPECT_FLOAT_EQ(rcUsToNorm(1650), rcData[THROTTLE]);
+    EXPECT_FALSE(rxAreFlightChannelsValid());
+    frame(1400);
+    EXPECT_FLOAT_EQ(rcUsToNorm(1300), rcData[THROTTLE]);
+}
+
+TEST_F(OperatorRxTest, LandingTakeoverUsesLiveAuxInSameRxCycle)
+{
+    operatorControlConfigMutable()->upnGoEnabled = 1;
+    operatorControlInit(rcData);
+    operatorControlUpdate(30000, false, false, incoming, 16, 885, 2115, 100);
+    operatorControlOnArmed(30000);
+    operatorControlUpdate(90000, false, false, incoming, 16, 885, 2115, 100);
+    stage2Active = true;
+    for (unsigned i = 0; i < 16; i++) {
+        incoming[i] = 1100 + i * 30;
+    }
+    incoming[AUX2] = 1600;
+    frame(90100);
+    ASSERT_TRUE(stage2Active);
+    frame(90200);
+    ASSERT_FALSE(stage2Active);
+    for (unsigned i = 0; i < 16; i++) {
+        EXPECT_FLOAT_EQ(rcUsToNorm(incoming[i]), rcData[i]) << i;
+    }
+}
+
 // STUBS
 
 extern "C" {
@@ -214,13 +337,14 @@ extern "C" {
 
     void failsafeOnRxSuspend(uint32_t ) {}
     void failsafeOnRxResume(void) {}
-    bool failsafeIsActive(void) { return false; }
+    bool failsafeIsActive(void) { return stage2Active; }
+    void failsafeUpdateState(void) { if (operatorControlTakingOver()) stage2Active = false; }
     bool failsafeIsReceivingRxData(void) { return true; }
     uint32_t failsafeFailurePeriodMs(void) { return 400; }
     uint16_t flightModeFlags = 0;
 
-    uint32_t micros(void) { return 0; }
-    uint32_t millis(void) { return 0; }
+    uint32_t micros(void) { return testMillis * 1000; }
+    uint32_t millis(void) { return testMillis; }
 
     bool isPPMDataBeingReceived(void) {
         return testData.isPPMDataBeingReceived;
@@ -245,7 +369,7 @@ extern "C" {
     void rxPwmInit(const rxConfig_t *, rxRuntimeState_t *) {}
     void setArmingDisabled(armingDisableFlags_e flag) { UNUSED(flag); }
     void unsetArmingDisabled(armingDisableFlags_e flag) { UNUSED(flag); }
-    bool taskUpdateRxMainInProgress(void) { return true; }
+    bool taskUpdateRxMainInProgress(void) { return false; }
     float pt1FilterGain(float f_cut, float dT)
     {
         UNUSED(f_cut);

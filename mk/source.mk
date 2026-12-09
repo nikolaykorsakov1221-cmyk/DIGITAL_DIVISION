@@ -163,6 +163,7 @@ COMMON_SRC = \
             drivers/serial_softserial.c \
             fc/core.c \
             fc/gps_lap_timer.c \
+            fc/operator_control.c \
             fc/rc.c \
             fc/rc_adjustments.c \
             fc/rc_controls.c \
@@ -517,6 +518,7 @@ SPEED_OPTIMISED_SRC += \
 
 SIZE_OPTIMISED_SRC += \
             sensors/gyro_init.c \
+            fc/operator_control.c \
             sensors/acceleration_init.c \
             flight/pid_init.c \
             flight/mixer_init.c \

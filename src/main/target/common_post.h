@@ -1163,3 +1163,8 @@ extern struct linker_symbol __fontdata_end;
 #elif !defined(ENABLE_OSD_CANVAS_SIZE_DEBUG)
 #define ENABLE_OSD_CANVAS_SIZE_DEBUG 0
 #endif
+
+// Custom receiver authority and launch policy. The SPEDIX fork opts in at build time.
+#if !defined(ENABLE_OPERATOR_CONTROL)
+#define ENABLE_OPERATOR_CONTROL 0
+#endif

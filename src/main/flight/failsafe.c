@@ -39,6 +39,9 @@
 #include "fc/rc_controls.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#if ENABLE_OPERATOR_CONTROL
+#include "fc/operator_control.h"
+#endif
 
 #include "flight/alt_hold.h"
 #include "flight/autopilot.h"
@@ -316,6 +319,22 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
     bool armed = ARMING_FLAG(ARMED);
     beeperMode_e beeperMode = BEEPER_SILENCE;
 
+#if ENABLE_OPERATOR_CONTROL
+    if (operatorControlTakingOver()) {
+        // The addressed RX recovery timer has already completed.
+        receivingRxData = true;
+    } else if (operatorControlIsAutonomous()) {
+        // Only addressed, sustained RX can end the autonomous sequence.
+        receivingRxData = false;
+    }
+    if (operatorControlIsLanding() && armed && failsafeState.phase == FAILSAFE_IDLE) {
+        failsafeState.active = true;
+        failsafeState.events++;
+        failsafeState.receivingRxDataPeriodPreset = failsafeState.rxDataRecoveryPeriod;
+        failsafeStartProcedure(FAILSAFE_PROCEDURE_AUTO_LANDING);
+    }
+#endif
+
     if (IS_RC_MODE_ACTIVE(BOXFAILSAFE) && (failsafeConfig()->failsafe_switch_mode == FAILSAFE_SWITCH_MODE_STAGE2)) {
         // Force immediate stage 2 responses if mode is failsafe stage2 to emulate immediate loss of signal without waiting
         receivingRxData = false;
@@ -360,7 +379,12 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
                         failsafeState.receivingRxDataPeriodPreset = failsafeState.rxDataRecoveryPeriod;
                         //  allow re-arming 1 second after Rx recovery, customisable
                         reprocessState = true;
-                    } else if (!receivingRxData) {
+                    } else if (!receivingRxData
+#if ENABLE_OPERATOR_CONTROL
+                        && !operatorControlKeepStage1(failsafeState.boxFailsafeSwitchWasOn
+                            && failsafeConfig()->failsafe_switch_mode == FAILSAFE_SWITCH_MODE_STAGE2)
+#endif
+                    ) {
                         if ((millis() > failsafeState.throttleLowPeriod && !autopilotControlsThrottle
 #ifdef USE_GPS_RESCUE
                             && failsafeConfig()->failsafe_procedure != FAILSAFE_PROCEDURE_GPS_RESCUE

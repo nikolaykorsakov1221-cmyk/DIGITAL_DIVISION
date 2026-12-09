@@ -30,6 +30,11 @@ VPATH := $(VPATH):$(USER_DIR):$(TEST_DIR)
 #   <test_name>_EXPAND (run for each target, call the above with target as $1)
 #   <test_name>_BLACKLIST (targets to exclude from an expanded test's run)
 
+operator_control_unittest_SRC := \
+        $(USER_DIR)/fc/operator_control.c
+
+operator_control_unittest_DEFINES := ENABLE_OPERATOR_CONTROL=1
+
 alignsensor_unittest_SRC := \
 		$(USER_DIR)/sensors/boardalignment.c \
 		$(USER_DIR)/common/sensor_alignment.c \
@@ -76,6 +81,7 @@ autopilot_wing_unittest_DEFINES := \
 		USE_ACC=
 
 arming_prevention_unittest_SRC := \
+		$(USER_DIR)/fc/operator_control.c \
 		$(USER_DIR)/common/bitarray.c \
 		$(USER_DIR)/common/filter.c \
 		$(USER_DIR)/common/vector.c \
@@ -88,6 +94,7 @@ arming_prevention_unittest_SRC := \
 		$(USER_DIR)/flight/gps_rescue_multirotor.c
 
 arming_prevention_unittest_DEFINES := \
+            ENABLE_OPERATOR_CONTROL=1 \
             USE_GPS_RESCUE=
 
 atomic_unittest_SRC := \
@@ -333,12 +340,14 @@ encoding_unittest_SRC := \
 
 flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/fc/operator_control.c \
 		$(USER_DIR)/fc/rc_modes.c \
 		$(USER_DIR)/fc/runtime_config.c \
 		$(USER_DIR)/flight/failsafe.c \
 		$(USER_DIR)/pg/autopilot.c
 
 flight_failsafe_unittest_DEFINES := \
+		ENABLE_OPERATOR_CONTROL=1 \
 		USE_GPS_RESCUE= \
 		ENABLE_FLIGHT_PLAN=1
 
@@ -613,11 +622,14 @@ rx_ranges_unittest_SRC := \
 
 rx_rx_unittest_SRC := \
 		$(USER_DIR)/rx/rx.c \
+		$(USER_DIR)/fc/operator_control.c \
 		$(USER_DIR)/fc/rc_modes.c \
 		$(USER_DIR)/common/bitarray.c \
 		$(USER_DIR)/common/maths.c \
 		$(USER_DIR)/config/feature.c \
 		$(USER_DIR)/pg/rx.c
+
+rx_rx_unittest_DEFINES := ENABLE_OPERATOR_CONTROL=1
 
 rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
@@ -1149,6 +1161,7 @@ vtx_msp_unittest_SRC := \
 		$(USER_DIR)/io/vtx_msp.c \
 
 vtx_msp_unittest_DEFINES := \
+		ENABLE_OPERATOR_CONTROL=1 \
 		USE_VTX_COMMON= \
 		USE_VTX_CONTROL= \
 		USE_VTX_TABLE= \

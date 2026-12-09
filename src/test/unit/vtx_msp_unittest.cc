@@ -25,6 +25,10 @@ extern "C" {
 
     #include "io/vtx.h"
     #include "io/vtx_msp.h"
+    #include "io/vtx_control.h"
+    #include "drivers/vtx_common.h"
+    #include "drivers/vtx_table.h"
+    #include "fc/runtime_config.h"
     #include "pg/vtx_table.h"
 
     static uint8_t mspFrame[15];
@@ -81,6 +85,93 @@ TEST(VtxMspUnitTest, TestVtxMspReady)
     EXPECT_EQ(MSP_VTX_STATUS_READY, mspVtxStatus);
 }
 
+static vtxDevType_e testDeviceType;
+static uint8_t testBand;
+static uint8_t testChannel;
+static uint16_t testFrequency;
+static bool testRangeActive = true;
+
+static const vtxVTable_t testVTable = {
+    [](vtxDevice_t *, timeUs_t) {},
+    [](const vtxDevice_t *) { return testDeviceType; },
+    [](const vtxDevice_t *) { return true; },
+    [](vtxDevice_t *, uint8_t band, uint8_t channel) { testBand = band; testChannel = channel; },
+    [](vtxDevice_t *, uint8_t) {},
+    [](vtxDevice_t *, uint8_t) {},
+    [](vtxDevice_t *, uint16_t frequency) { testFrequency = frequency; },
+    [](const vtxDevice_t *, uint8_t *band, uint8_t *channel) { *band = testBand; *channel = testChannel; return true; },
+    [](const vtxDevice_t *, uint8_t *) { return false; },
+    [](const vtxDevice_t *, uint16_t *frequency) { *frequency = testFrequency; return true; },
+    [](const vtxDevice_t *, unsigned *) { return false; },
+    nullptr,
+    nullptr
+};
+static vtxDevice_t testDevice = { &testVTable };
+
+class ArmedVtxTest : public ::testing::TestWithParam<vtxDevType_e> {
+protected:
+    void SetUp() override
+    {
+        testDeviceType = GetParam();
+        testBand = testChannel = 1;
+        testFrequency = 5800;
+        testRangeActive = true;
+        memset(vtxConfigMutable(), 0, sizeof(vtxConfig_t));
+        memset(vtxSettingsConfigMutable(), 0, sizeof(vtxSettingsConfig_t));
+        vtxSettingsConfigMutable()->band = 1;
+        vtxSettingsConfigMutable()->channel = 1;
+        vtxTableBandCount = 1;
+        vtxTableChannelCount = 2;
+        vtxTableFrequency[0][0] = 5800;
+        vtxTableFrequency[0][1] = 5825;
+        vtxTableIsFactoryBand[0] = true;
+        vtxCommonSetDevice(&testDevice);
+        ENABLE_ARMING_FLAG(ARMED);
+    }
+
+    void TearDown() override
+    {
+        DISABLE_ARMING_FLAG(ARMED);
+        vtxCommonSetDevice(nullptr);
+        testRangeActive = true;
+    }
+
+    void process()
+    {
+        for (unsigned i = 0; i < 8; i++) {
+            vtxUpdate(i * 10000);
+        }
+    }
+};
+
+TEST_P(ArmedVtxTest, RuleChangesChannelWhileArmedAndDisarmKeepsIt)
+{
+    auto &rule = vtxConfigMutable()->vtxChannelActivationConditions[0];
+    rule.band = 1;
+    rule.channel = 2;
+    vtxUpdateActivatedChannel();
+    ASSERT_EQ(2, vtxSettingsConfig()->channel);
+    process();
+    EXPECT_EQ(2, testChannel);
+    testRangeActive = false;
+    DISABLE_ARMING_FLAG(ARMED);
+    vtxUpdateActivatedChannel();
+    process();
+    EXPECT_EQ(2, vtxSettingsConfig()->channel);
+    EXPECT_EQ(2, testChannel);
+}
+
+TEST_P(ArmedVtxTest, UserFrequencyChangesWhileArmed)
+{
+    vtxSettingsConfigMutable()->band = 0;
+    vtxSettingsConfigMutable()->freq = 5825;
+    process();
+    EXPECT_EQ(5825, testFrequency);
+}
+
+INSTANTIATE_TEST_SUITE_P(Protocols, ArmedVtxTest,
+    ::testing::Values(VTXDEV_TRAMP, VTXDEV_SMARTAUDIO, VTXDEV_MSP));
+
 // STUBS
 
 extern "C" {
@@ -104,7 +195,7 @@ extern "C" {
     void crsfRxWriteTelemetryData(const void *, int) {}
     bool failsafeIsActive(void) {return false;}
     bool isSerialPortShared(serialPortIdentifier_e, uint16_t, serialPortFunction_e) {return false;}
-    bool isRangeActive(uint8_t , const channelRange_t *) {return true;}
+    bool isRangeActive(uint8_t , const channelRange_t *) {return testRangeActive;}
     int mspSerialPush(serialPortIdentifier_e, uint8_t, uint8_t *, int, mspDirection_e, mspVersion_e) {return 0;}
     void tfp_sprintf(char *, char*, ...) {}
 

@@ -106,6 +106,9 @@ bool cliMode = false;
 #include "fc/rc_adjustments.h"
 #include "fc/rc_controls.h"
 #include "fc/runtime_config.h"
+#if ENABLE_OPERATOR_CONTROL
+#include "fc/operator_control.h"
+#endif
 
 #include "flight/failsafe.h"
 #include "flight/flight_plan_nav.h"
@@ -3456,6 +3459,48 @@ RAM_CODE static void cliFlashRead(const char *cmdName, char *cmdline)
 }
 #endif // USE_FLASH_TOOLS
 #endif // USE_FLASHFS
+
+#if ENABLE_OPERATOR_CONTROL
+static void printMlt(dumpFlags_t dumpMask, const operatorControlConfig_t *config,
+    const operatorControlConfig_t *defaults, const char *headingStr)
+{
+    const char *format = "mlt %u %u %u %u";
+    headingStr = cliPrintSectionHeading(dumpMask, false, headingStr);
+    for (unsigned i = 0; i < MLT_RULE_COUNT; i++) {
+        const mltRule_t *rule = &config->rules[i];
+        bool equalsDefault = false;
+        if (defaults) {
+            const mltRule_t *defaultRule = &defaults->rules[i];
+            equalsDefault = !memcmp(rule, defaultRule, sizeof(*rule));
+            headingStr = cliPrintSectionHeading(dumpMask, !equalsDefault, headingStr);
+            cliDefaultPrintLinef(dumpMask, equalsDefault, format, i, defaultRule->auxChannelIndex,
+                MODE_STEP_TO_CHANNEL_VALUE(defaultRule->range.startStep),
+                MODE_STEP_TO_CHANNEL_VALUE(defaultRule->range.endStep));
+        }
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, i, rule->auxChannelIndex,
+            MODE_STEP_TO_CHANNEL_VALUE(rule->range.startStep), MODE_STEP_TO_CHANNEL_VALUE(rule->range.endStep));
+    }
+}
+
+RAM_CODE static void cliMlt(const char *cmdName, char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        printMlt(DUMP_MASTER, operatorControlConfig(), NULL, NULL);
+    } else if (!strcmp(cmdline, "reset")) {
+        memset(operatorControlConfigMutable()->rules, 0, sizeof(operatorControlConfigMutable()->rules));
+    } else {
+        unsigned index;
+        mltRule_t rule;
+        if (!mltParseRule(cmdline, &index, &rule)) {
+            cliShowParseError(cmdName);
+            return;
+        }
+        operatorControlConfigMutable()->rules[index] = rule;
+        cliDumpPrintLinef(0, false, "mlt %u %u %u %u", index, rule.auxChannelIndex,
+            MODE_STEP_TO_CHANNEL_VALUE(rule.range.startStep), MODE_STEP_TO_CHANNEL_VALUE(rule.range.endStep));
+    }
+}
+#endif // ENABLE_OPERATOR_CONTROL
 
 #ifdef USE_VTX_CONTROL
 static void printVtx(dumpFlags_t dumpMask, const vtxConfig_t *vtxConfig, const vtxConfig_t *vtxConfigDefault, const char *headingStr)
@@ -8582,6 +8627,9 @@ static void printConfig(const char *cmdName, char *cmdline, bool doDiff)
 #endif
 
             printAux(dumpMask, modeActivationConditions_CopyArray, modeActivationConditions(0), "aux");
+#if ENABLE_OPERATOR_CONTROL
+            printMlt(dumpMask, &operatorControlConfig_Copy, operatorControlConfig(), "mlt");
+#endif
 
             printAdjustmentRange(dumpMask, adjustmentRanges_CopyArray, adjustmentRanges(0), "adjrange");
 
@@ -8849,6 +8897,9 @@ const clicmd_t cmdTable[] = {
     CLI_COMMAND_DEF("mmix", "custom motor mixer", NULL, cliMotorMix),
 #ifdef USE_LED_STRIP_STATUS_MODE
     CLI_COMMAND_DEF("mode_color", "configure mode and special colors", NULL, cliModeColor),
+#endif
+#if ENABLE_OPERATOR_CONTROL
+    CLI_COMMAND_DEF("mlt", "select receiver authority", "<index> <aux> <start> <end> | reset", cliMlt),
 #endif
     CLI_COMMAND_DEF("motor",  "get/set motor", "<index> [<value>]", cliMotor),
 #ifdef USE_USB_MSC

@@ -20,6 +20,11 @@
 
 #pragma once
 
+#if ENABLE_OPERATOR_CONTROL
+#define PARAM_NAME_FAILSAFE_STAGE1_FOREVER "failsafe_stage1_forever"
+#define PARAM_NAME_UPNGO_ENABLED "upngo_enabled"
+#endif
+
 #define PARAM_NAME_GYRO_HARDWARE_LPF "gyro_hardware_lpf"
 #define PARAM_NAME_GYRO_LPF1_TYPE "gyro_lpf1_type"
 #define PARAM_NAME_GYRO_LPF1_STATIC_HZ "gyro_lpf1_static_hz"

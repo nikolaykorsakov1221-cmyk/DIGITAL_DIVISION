@@ -36,6 +36,7 @@ extern "C" {
     #include "fc/rc_modes.h"
     #include "fc/rc_controls.h"
     #include "fc/core.h"
+    #include "fc/operator_control.h"
 
     #include "flight/failsafe.h"
     #include "flight/flight_plan_nav.h"
@@ -82,6 +83,8 @@ extern "C" bool gpsRescueConfiguredValue;
 
 void configureFailsafe(void)
 {
+    memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+    operatorControlInit(rcData);
     rxConfigMutable()->midrc = TEST_MID_RC;
     rxConfigMutable()->mincheck = TEST_MIN_CHECK;
 
@@ -1003,6 +1006,126 @@ TEST_F(FlightFailsafeAutopilotTest, AutopilotPhaseRecoversWithRxAndSticks)
     EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
 }
 
+class OperatorFailsafeTest : public ::testing::Test {
+protected:
+    float raw[MAX_SUPPORTED_RC_CHANNEL_COUNT];
+
+    void SetUp() override
+    {
+        configureFailsafe();
+        deactivateBoxFailsafe();
+        flightModeFlags = 0;
+        resetCallCounters();
+        throttleStatus = THROTTLE_HIGH;
+        operatorControlConfigMutable()->stage1Forever = 1;
+        operatorControlConfigMutable()->upnGoEnabled = 1;
+        auto &rule = operatorControlConfigMutable()->rules[0];
+        rule.auxChannelIndex = 1;
+        rule.range.startStep = CHANNEL_VALUE_TO_STEP(1500);
+        rule.range.endStep = CHANNEL_VALUE_TO_STEP(1700);
+        for (unsigned i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
+            raw[i] = 1500;
+            rcData[i] = rcUsToNorm(1500);
+        }
+        raw[AUX2] = 1000;
+        operatorControlInit(rcData);
+        failsafeInit();
+        failsafeReset();
+        failsafeStartMonitoring();
+        ENABLE_ARMING_FLAG(ARMED);
+    }
+
+    void update(uint32_t now, bool valid = false)
+    {
+        sysTickUptime = now;
+        operatorControlUpdate(now, valid, valid, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 100);
+        if (valid) {
+            failsafeOnValidDataReceived();
+        } else {
+            failsafeOnValidDataFailed();
+        }
+        failsafeUpdateState();
+        operatorControlApply(rcData, valid);
+    }
+
+    void launch()
+    {
+        update(30000);
+        ASSERT_TRUE(operatorControlWantsArm());
+        operatorControlOnArmed(30000);
+        update(89999);
+        ASSERT_EQ(FAILSAFE_IDLE, failsafePhase());
+    }
+};
+
+TEST_F(OperatorFailsafeTest, Stage1DoesNotExpireEvenWithLowThrottle)
+{
+    operatorControlConfigMutable()->upnGoEnabled = 0;
+    operatorControlInit(rcData);
+    throttleStatus = THROTTLE_LOW;
+    for (uint32_t now = 1000; now <= 86400000; now += 1000) {
+        update(now);
+        ASSERT_EQ(FAILSAFE_IDLE, failsafePhase());
+    }
+    EXPECT_FALSE(failsafeIsActive());
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(OperatorFailsafeTest, ExplicitStage2StillStartsLanding)
+{
+    operatorControlConfigMutable()->upnGoEnabled = 0;
+    operatorControlInit(rcData);
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_STAGE2;
+    activateBoxFailsafe();
+    update(1000);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+}
+
+TEST_F(OperatorFailsafeTest, KillStillDisarms)
+{
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_KILL;
+    activateBoxFailsafe();
+    update(1000);
+    EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(OperatorFailsafeTest, UpnGoLandingOverridesForeverAndTimesOut)
+{
+    launch();
+    update(90000);
+    ASSERT_EQ(FAILSAFE_LANDING, failsafePhase());
+    EXPECT_FLOAT_EQ(rcUsToNorm(1550), rcData[THROTTLE]);
+    update(91001);
+    EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
+    EXPECT_EQ(UPNGO_FINISHED, operatorControlState());
+}
+
+TEST_F(OperatorFailsafeTest, UnselectedLiveReceiverCannotCancelUpnGoLanding)
+{
+    launch();
+    update(90000);
+    update(90100, true);
+    update(90201, true);
+    ASSERT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+    EXPECT_FLOAT_EQ(rcUsToNorm(1550), rcData[THROTTLE]);
+}
+
+TEST_F(OperatorFailsafeTest, TakeoverExitsLandingAtExactRecoveryBoundary)
+{
+    launch();
+    update(90000);
+    raw[AUX2] = 1600;
+    update(90100, true);
+    sysTickUptime = 90200;
+    // RX processing requests takeover before the stock failsafe timer updates.
+    operatorControlUpdate(sysTickUptime, true, true, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 100);
+    ASSERT_TRUE(operatorControlTakingOver());
+    failsafeUpdateState();
+    EXPECT_FALSE(failsafeIsActive());
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+}
+
 // STUBS
 
 extern "C" {
@@ -1046,6 +1169,7 @@ bool featureIsEnabled(uint32_t mask)
 void disarm(flightLogDisarmReason_e)
 {
     callCounts[COUNTER_MW_DISARM]++;
+    operatorControlOnDisarm();
 }
 
 void beeper(beeperMode_e mode)

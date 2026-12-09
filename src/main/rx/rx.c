@@ -44,6 +44,9 @@
 #include "fc/rc_controls.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#if ENABLE_OPERATOR_CONTROL
+#include "fc/operator_control.h"
+#endif
 #include "fc/tasks.h"
 
 #include "flight/failsafe.h"
@@ -125,6 +128,10 @@ static timeUs_t suspendRxSignalUntil = 0;
 static uint8_t  skipRxSamples = 0;
 
 static float rcRaw[MAX_SUPPORTED_RC_CHANNEL_COUNT];     // last received raw value, as it comes
+#if ENABLE_OPERATOR_CONTROL
+static bool operatorControlFreshFrame;
+static bool operatorControlValidSignal;
+#endif
 float rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT];           // scaled, modified, checked and constrained values
 uint32_t validRxSignalTimeout[MAX_SUPPORTED_RC_CHANNEL_COUNT];
 
@@ -457,6 +464,11 @@ void rxInit(void)
 #endif //USE_RX_RSNR
 
     rxChannelCount = MIN(rxConfig()->max_aux_channel + NON_AUX_CHANNEL_COUNT, rxRuntimeState.channelCount);
+#if ENABLE_OPERATOR_CONTROL
+    operatorControlFreshFrame = false;
+    operatorControlValidSignal = false;
+    operatorControlInit(rcData);
+#endif
 }
 
 bool isRxReceivingSignal(void)
@@ -613,6 +625,9 @@ FAST_CODE_NOINLINE void rxFrameCheck(timeUs_t currentTimeUs, timeDelta_t current
     }
 
     if (rxDataReceived) {
+#if ENABLE_OPERATOR_CONTROL
+        operatorControlFreshFrame = true;
+#endif
         //  true only when a new packet arrives
         needRxSignalBefore = currentTimeUs + needRxSignalMaxDelayUs;
         rxSignalReceived = true; // immediately process packet data
@@ -750,6 +765,10 @@ static void detectAndApplySignalLossBehaviour(void)
     const uint32_t currentTimeMs = millis();
     const bool boxFailsafeSwitchIsOn = IS_RC_MODE_ACTIVE(BOXFAILSAFE);
     rxFlightChannelsValid = rxSignalReceived && !boxFailsafeSwitchIsOn;
+#if ENABLE_OPERATOR_CONTROL
+    // Do not pass part of an invalid packet through the MLT gate.
+    rxFlightChannelsValid = rxFlightChannelsValid && operatorControlValidSignal;
+#endif
     // rxFlightChannelsValid is false after RXLOSS_TRIGGER_INTERVAL of no packets, or as soon as use the BOXFAILSAFE switch is actioned
     // rxFlightChannelsValid is true the instant we get a good packet or the BOXFAILSAFE switch is reverted
     // can also go false with good packets but where one flight channel is bad > 300ms (PPM type receiver error)
@@ -854,7 +873,26 @@ bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs)
     }
 
     readRxChannelsApplyRanges();            // returns rcRaw
+#if ENABLE_OPERATOR_CONTROL
+    bool validSignal = rxSignalReceived && rxChannelCount >= NON_AUX_CHANNEL_COUNT;
+    for (unsigned channel = 0; channel < NON_AUX_CHANNEL_COUNT; channel++) {
+        validSignal = validSignal && rcRaw[channel] >= rxConfig()->rx_min_usec
+            && rcRaw[channel] <= rxConfig()->rx_max_usec;
+    }
+    operatorControlValidSignal = validSignal;
+    operatorControlUpdate(millis(), operatorControlFreshFrame, validSignal, rcRaw, rxChannelCount,
+        rxConfig()->rx_min_usec, rxConfig()->rx_max_usec,
+        failsafeConfig()->failsafe_recovery_delay * MILLIS_PER_TENTH_SECOND);
+    operatorControlFreshFrame = false;
+    if (operatorControlTakingOver()) {
+        // Leave UpnGo landing before accepting all live AUX values.
+        failsafeUpdateState();
+    }
+#endif
     detectAndApplySignalLossBehaviour();    // returns rcData
+#if ENABLE_OPERATOR_CONTROL
+    operatorControlApply(rcData, validSignal);
+#endif
 
     rcSampleIndex++;
 

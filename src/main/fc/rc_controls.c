@@ -45,6 +45,9 @@
 
 #include "flight/pid.h"
 #include "flight/failsafe.h"
+#if ENABLE_OPERATOR_CONTROL
+#include "fc/operator_control.h"
+#endif
 
 #include "io/beeper.h"
 #include "io/usb_cdc_hid.h"
@@ -156,6 +159,15 @@ void processRcStickPositions(void)
     static uint8_t rcDisarmTicks;
     static bool doNotRepeat;
     static bool pendingApplyRollAndPitchTrimDeltaSave = false;
+
+#if ENABLE_OPERATOR_CONTROL
+    if (!operatorControlAllowsPilot()) {
+        rcDelayMs = 0;
+        rcDisarmTicks = 0;
+        doNotRepeat = false;
+        return;
+    }
+#endif
 
     // checking sticks positions
     const float mincheck = rcUsToNorm(rxConfig()->mincheck);
