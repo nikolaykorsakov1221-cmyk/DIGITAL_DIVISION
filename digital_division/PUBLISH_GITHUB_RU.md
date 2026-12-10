@@ -1,26 +1,26 @@
 # Публикация на GitHub
 
-Выбран публичный репозиторий `DIGITAL_DIVISION` в аккаунте
-`nikolaykorsakov1221-cmyk`.
+Публичный репозиторий проекта:
+https://github.com/nikolaykorsakov1221-cmyk/DIGITAL_DIVISION
 
 Локальная ветка `main` содержит исходники Betaflight и историю изменений проекта.
 Тег `spedixf405-r4` закрепляет исходную рабочую прошивку.
 
-## Создание репозитория
+## Репозиторий и ветки
 
-Создать fork официального `https://github.com/betaflight/betaflight` в своём
-аккаунте с именем `DIGITAL_DIVISION`. Публичный fork сохраняет связь с upstream
-и доступ к его истории, включая родительские коммиты локальной shallow-копии.
-Не выбирать создание пустого репозитория вместо fork для этого способа публикации.
+Репозиторий создан как публичный fork официального Betaflight. Он сохраняет
+связь с upstream и доступ к его истории, включая родительские коммиты
+локальной shallow-копии. Локальный `origin` указывает на репозиторий проекта,
+`upstream` — на `https://github.com/betaflight/betaflight.git`.
 
-Перед отправкой проверить, что репозиторий принадлежит нужному аккаунту,
-а имя и публичность соответствуют выбранным. Локальный `origin` пока не задан:
-удалённый репозиторий ещё не создан и не проверен.
+Разработка DIGITAL_DIVISION ведётся в `main`; исходная ветка fork называется
+`master`. На GitHub следует выбрать `main` основной веткой проекта.
+Прямая ссылка на код проекта:
+https://github.com/nikolaykorsakov1221-cmyk/DIGITAL_DIVISION/tree/main
 
-После создания и проверки удалённого репозитория:
+Обычная отправка новых локальных коммитов при доступном Git-соединении:
 
 ```text
-git remote add origin https://github.com/nikolaykorsakov1221-cmyk/DIGITAL_DIVISION.git
 git push -u origin main
 git push origin spedixf405-r4
 ```
