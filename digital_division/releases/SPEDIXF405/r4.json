@@ -1,0 +1,20 @@
+{
+  "project": "DIGITAL_DIVISION",
+  "board": "SPEDIXF405",
+  "revision": "r4",
+  "base_release": "2026.12.1",
+  "source_commit": "98d4c8002511a466ef839c05aedfa9a5499ba350",
+  "tag": "spedixf405-r4",
+  "config_commit": "7ae8fa24341d4105cd1ae76922c35b7daca00359",
+  "hex_name": "betaflight-dd-r4_2026.12.1_STM32F405_SPEDIXF405.hex",
+  "hex_sha256": "b875a9a77eec1bbe0871d3f06474f239c218e534e75ade5f6e4e66c8f89282b8",
+  "compiler": "Arm GNU Toolchain 13.3.Rel1, GCC 13.3.1",
+  "host_tests_passed": 1683,
+  "host_test_programs_passed": 114,
+  "static_checks": "PASS",
+  "hardware_confirmation": {
+    "source": "User report in the project conversation",
+    "confirmed": ["VTX channel switching with IRC Tramp works correctly on r4"],
+    "scope": "This confirmation does not establish that all flight functions or protocols have passed hardware testing"
+  }
+}

@@ -64,3 +64,9 @@ eeprom.bin
 .claude
 CLAUDE.md
 /tasks
+
+# DIGITAL_DIVISION local tools, build products and device captures
+/digital_division/local-tools.json
+/releases/
+/debug/
+*.bbl

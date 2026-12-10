@@ -1,5 +1,14 @@
 # Guidelines for AI agents and automated contributors
 
+## DIGITAL_DIVISION project
+
+Read `digital_division/README_RU.md` and the selected board manifest before changes.
+Keep shared functions in the common firmware code. Record board support separately
+in `digital_division/boards/`. Do not mark an untested board as supported.
+The `spedixf405-r4` tag points to the released firmware. Do not move release tags.
+The user confirmed VTX channel switching on r4; do not infer other hardware or flight tests.
+Keep local tool paths, device dumps and build products out of commits.
+
 These rules apply to AI agents, LLM-assisted tools and the persons who use them. Read these rules before you change code or open a pull request. Also obey [CONTRIBUTING.md](CONTRIBUTING.md) and the [pull request template](.github/pull_request_template.md).
 
 Betaflight is flight controller firmware. Errors can cause crashes, injuries and damage.

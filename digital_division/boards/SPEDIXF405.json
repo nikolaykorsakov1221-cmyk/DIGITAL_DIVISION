@@ -1,0 +1,12 @@
+{
+  "board": "SPEDIXF405",
+  "manufacturer": "SPDX",
+  "mcu": "STM32F405",
+  "config": "SPEDIXF405",
+  "config_header": "src/config/configs/SPDX/SPEDIXF405/config.h",
+  "base_release": "2026.12.1",
+  "fork_name": "digital-division",
+  "extra_flags": ["-DENABLE_OPERATOR_CONTROL=1"],
+  "release_tag": "spedixf405-r4",
+  "hardware_status": "User confirmed Tramp VTX channel switching on r4; other hardware and flight checks are not inferred"
+}

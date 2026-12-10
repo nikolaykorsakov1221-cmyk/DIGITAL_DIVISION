@@ -1,0 +1,6 @@
+{
+  "git_root": "C:/Program Files/ExpressLRS Configurator/dependencies/windows_amd64/PortableGit",
+  "host_toolchain": "tools/w64devkit",
+  "arm_toolchain": "tools/arm-gnu-toolchain-13.3.rel1-mingw-w64-i686-arm-none-eabi",
+  "python_root": "C:/Program Files/ExpressLRS Configurator/dependencies/windows_amd64/python"
+}

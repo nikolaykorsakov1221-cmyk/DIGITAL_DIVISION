@@ -1,3 +1,20 @@
+# DIGITAL_DIVISION
+
+Custom Betaflight firmware for multiple flight controllers. The current baseline is
+Betaflight 2026.12.1 with DIGITAL_DIVISION functions and the SPEDIXF405 r4 Tramp fix.
+
+- [Project documentation / Документация проекта](digital_division/README_RU.md)
+- [Board support](digital_division/boards/README.md)
+- [Windows build instructions](digital_division/BUILD_WINDOWS_RU.md)
+- [Requirements](SPECIAL_FUNCTIONS_DD.txt)
+- [SPEDIXF405 r4 release record](digital_division/releases/SPEDIXF405/r4.json)
+
+The user confirmed VTX channel switching on SPEDIXF405 r4. This is a specific
+hardware check, not a claim that all custom flight functions have passed flight tests.
+This fork retains the upstream GPL licence and source history. Upstream information follows.
+
+---
+
 ![Betaflight](https://raw.githubusercontent.com/betaflight/.github/main/profile/images/bf_logo.svg#gh-light-mode-only)
 ![Betaflight](https://raw.githubusercontent.com/betaflight/.github/main/profile/images/bf_logo_dark.svg#gh-dark-mode-only)
 
