@@ -141,7 +141,7 @@ extern "C" {
 static void clearActivationConditions(void)
 {
     for (int i = 0; i < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT; i++) {
-        vtxChannelActivationCondition_t *cond = &vtxConfigMutable()->vtxChannelActivationConditions[i];
+        vtxChannelActivationCondition_t *cond = vtxActivationConditionMutable(vtxConfigMutable(), i);
         cond->auxChannelIndex = 0;
         cond->band = 0;
         cond->channel = 0;
@@ -153,7 +153,7 @@ static void clearActivationConditions(void)
 
 static void setActivationCondition(uint8_t index, uint8_t auxChannelIndex, uint8_t band, uint8_t channel, uint8_t power)
 {
-    vtxChannelActivationCondition_t *cond = &vtxConfigMutable()->vtxChannelActivationConditions[index];
+    vtxChannelActivationCondition_t *cond = vtxActivationConditionMutable(vtxConfigMutable(), index);
     cond->auxChannelIndex = auxChannelIndex;
     cond->band = band;
     cond->channel = channel;

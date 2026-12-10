@@ -3541,9 +3541,9 @@ static void printVtx(dumpFlags_t dumpMask, const vtxConfig_t *vtxConfig, const v
     headingStr = cliPrintSectionHeading(dumpMask, false, headingStr);
     bool equalsDefault = false;
     for (uint32_t i = 0; i < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT; i++) {
-        const vtxChannelActivationCondition_t *cac = &vtxConfig->vtxChannelActivationConditions[i];
+        const vtxChannelActivationCondition_t *cac = vtxActivationCondition(vtxConfig, i);
         if (vtxConfigDefault) {
-            const vtxChannelActivationCondition_t *cacDefault = &vtxConfigDefault->vtxChannelActivationConditions[i];
+            const vtxChannelActivationCondition_t *cacDefault = vtxActivationCondition(vtxConfigDefault, i);
             equalsDefault = !memcmp(cac, cacDefault, sizeof(*cac));
             headingStr = cliPrintSectionHeading(dumpMask, !equalsDefault, headingStr);
             cliDefaultPrintLinef(dumpMask, equalsDefault, format,
@@ -3588,7 +3588,7 @@ RAM_CODE static void cliVtx(const char *cmdName, char *cmdline)
         ptr = cmdline;
         int i = atoi(ptr++);
         if (i >= 0 && i < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT) {
-            vtxChannelActivationCondition_t *cac = &vtxConfigMutable()->vtxChannelActivationConditions[i];
+            vtxChannelActivationCondition_t *cac = vtxActivationConditionMutable(vtxConfigMutable(), i);
             uint8_t validArgumentCount = 0;
             ptr = nextArg(ptr);
             if (ptr) {

@@ -308,6 +308,7 @@ cli_unittest_SRC := \
 
 cli_unittest_DEFINES := \
         ENABLE_OPERATOR_CONTROL=1 \
+        USE_VTX_CONTROL= \
 		USE_OSD= \
 		USE_CLI= \
 		USE_MSP_CLI_COMMAND= \
@@ -1155,6 +1156,7 @@ rx_spi_expresslrs_telemetry_unittest_DEFINES := \
 		USE_MSP_OVER_TELEMETRY= \
 
 vtx_msp_unittest_SRC := \
+        $(USER_DIR)/pg/pg.c \
         $(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
         $(USER_DIR)/fc/runtime_config.c \

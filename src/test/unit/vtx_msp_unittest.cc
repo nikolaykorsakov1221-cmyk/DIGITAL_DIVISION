@@ -22,6 +22,7 @@
 
 extern "C" {
     #include "platform.h"
+    #include "common/maths.h"
 
     #include "io/vtx.h"
     #include "io/vtx_msp.h"
@@ -30,6 +31,7 @@ extern "C" {
     #include "drivers/vtx_table.h"
     #include "fc/runtime_config.h"
     #include "pg/vtx_table.h"
+    #include "pg/pg_ids.h"
 
     static uint8_t mspFrame[15];
     extern mspVtxStatus_e mspVtxStatus;
@@ -170,6 +172,75 @@ TEST_P(ArmedVtxTest, UserFrequencyChangesWhileArmed)
     vtxSettingsConfigMutable()->freq = 5825;
     process();
     EXPECT_EQ(5825, testFrequency);
+}
+
+TEST_P(ArmedVtxTest, Rule39OverridesEarlierRulesWhileArmedAndSurvivesDisarm)
+{
+    ASSERT_EQ(40, MAX_CHANNEL_ACTIVATION_CONDITION_COUNT);
+    vtxActivationConditionMutable(vtxConfigMutable(), 0)->channel = 1;
+    auto rule = vtxActivationConditionMutable(vtxConfigMutable(), 39);
+    rule->band = 1;
+    rule->channel = 2;
+    rule->power = 3;
+    vtxUpdateActivatedChannel();
+    process();
+    EXPECT_EQ(2, testChannel);
+    EXPECT_EQ(3, testPower);
+    DISABLE_ARMING_FLAG(ARMED);
+    testRangeActive = false;
+    vtxUpdateActivatedChannel();
+    process();
+    EXPECT_EQ(2, testChannel);
+    EXPECT_EQ(3, testPower);
+}
+
+TEST(VtxConfigurationTest, LoadsR2RulesAndHalfDuplexWithoutReset)
+{
+    struct oldConfig_t {
+        vtxChannelActivationCondition_t rules[10];
+        uint8_t halfDuplex;
+    } saved = {};
+    saved.halfDuplex = 0;
+    for (unsigned i = 0; i < 10; i++) {
+        saved.rules[i].auxChannelIndex = i;
+        saved.rules[i].band = i + 1;
+        saved.rules[i].channel = 8;
+        saved.rules[i].power = 3;
+        saved.rules[i].range.startStep = CHANNEL_VALUE_TO_STEP(1800);
+        saved.rules[i].range.endStep = CHANNEL_VALUE_TO_STEP(2100);
+    }
+    const auto registry = pgFind(PG_VTX_CONFIG);
+    ASSERT_NE(nullptr, registry);
+    ASSERT_TRUE(pgLoad(registry, &saved, sizeof(saved), 1));
+    EXPECT_EQ(0, vtxConfig()->halfDuplex);
+    for (unsigned i = 0; i < 10; i++) {
+        EXPECT_EQ(0, memcmp(&saved.rules[i], vtxActivationCondition(vtxConfig(), i), sizeof(saved.rules[i])));
+    }
+    const vtxChannelActivationCondition_t empty = {};
+    for (unsigned i = 10; i < 40; i++) {
+        EXPECT_EQ(0, memcmp(&empty, vtxActivationCondition(vtxConfig(), i), sizeof(empty)));
+    }
+}
+
+TEST(VtxConfigurationTest, SavesAndReloadsAllFortyRules)
+{
+    const auto registry = pgFind(PG_VTX_CONFIG);
+    ASSERT_NE(nullptr, registry);
+    pgReset(registry);
+    for (unsigned i = 0; i < 40; i++) {
+        auto rule = vtxActivationConditionMutable(vtxConfigMutable(), i);
+        rule->auxChannelIndex = i % 12;
+        rule->band = 12;
+        rule->channel = i % 8 + 1;
+        rule->power = 3;
+        rule->range.startStep = i;
+        rule->range.endStep = i + 1;
+    }
+    uint8_t saved[sizeof(vtxConfig_t)];
+    ASSERT_EQ(sizeof(saved), pgStore(registry, saved, sizeof(saved)));
+    pgReset(registry);
+    ASSERT_TRUE(pgLoad(registry, saved, sizeof(saved), 1));
+    EXPECT_EQ(0, memcmp(saved, vtxConfig(), sizeof(saved)));
 }
 
 TEST_P(ArmedVtxTest, RuleChangesPowerWhileArmed)

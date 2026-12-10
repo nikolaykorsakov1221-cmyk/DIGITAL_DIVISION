@@ -48,6 +48,7 @@ extern "C" {
     #include "io/serial.h"
     #include "io/serial_feature_map.h"
     #include "io/vtx.h"
+    #include "io/vtx_control.h"
     #include "msp/msp.h"
     #include "msp/msp_box.h"
     #include "osd/osd.h"
@@ -118,6 +119,7 @@ extern "C" {
     PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
     PG_REGISTER(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 0);
     PG_REGISTER(gpsRescueConfig_t, gpsRescueConfig, PG_GPS_RESCUE, 0);
+    PG_REGISTER(vtxConfig_t, vtxConfig, PG_VTX_CONFIG, 1);
 
     PG_REGISTER_WITH_RESET_FN(int8_t, unitTestData, PG_RESERVED_FOR_TESTING_1, 0);
     PG_REGISTER(unitTest32_t, unitTest32Data, PG_RESERVED_FOR_TESTING_2, 0);
@@ -438,7 +440,7 @@ const char * const shortGitRevision = "MASTER";
 //uint8_t serialRead(serialPort_t *){return 0;}
 
 // Keep the CLI output, so that tests can examine the messages.
-static char cliOutput[256];
+static char cliOutput[4096];
 static unsigned cliOutputLen = 0;
 
 static void cliOutputReset(void)
@@ -649,6 +651,30 @@ TEST(CLIUnittest, DdMltAcceptsZeroBasedAuxAndRejectsInvalidArguments)
     }
     cliExecuteCommand("DD_mlt off", buf, sizeof(buf));
     EXPECT_EQ(0, operatorControlConfig()->mltLearnChannel);
+}
+
+TEST(CLIUnittest, VtxAcceptsFortyRulesAndExportsTheLastOne)
+{
+    ASSERT_EQ(40, MAX_CHANNEL_ACTIVATION_CONDITION_COUNT);
+    char buf[128];
+    cliExecuteCommand("vtx 39 1 5 8 3 1800 2100", buf, sizeof(buf));
+    const auto rule = vtxActivationCondition(vtxConfig(), 39);
+    EXPECT_EQ(1, rule->auxChannelIndex);
+    EXPECT_EQ(5, rule->band);
+    EXPECT_EQ(8, rule->channel);
+    EXPECT_EQ(3, rule->power);
+    EXPECT_EQ(CHANNEL_VALUE_TO_STEP(1800), rule->range.startStep);
+    EXPECT_EQ(CHANNEL_VALUE_TO_STEP(2100), rule->range.endStep);
+    const auto before = *vtxConfig();
+    for (const auto cmd : { "vtx 40 1 5 8 3 1800 2100", "vtx -1 1 5 8 3 1800 2100" }) {
+        cliOutputReset();
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN 0 AND 39"));
+        EXPECT_EQ(0, memcmp(&before, vtxConfig(), sizeof(before)));
+    }
+    cliOutputReset();
+    cliExecuteCommand("vtx", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "vtx 39 1 5 8 3 1800 2100"));
 }
 
 // An inline comment must not be read as the 'nosave' argument: processCharacter() strips the

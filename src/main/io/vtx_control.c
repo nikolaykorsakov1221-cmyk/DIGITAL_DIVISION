@@ -118,7 +118,7 @@ void vtxUpdateActivatedChannel(void)
         // channel and power assigned to separate switches could not all take effect. When two
         // active conditions set the same field, the highest-indexed one wins (last write).
         for (uint8_t index = 0; index < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT; index++) {
-            const vtxChannelActivationCondition_t *vtxChannelActivationCondition = &vtxConfig()->vtxChannelActivationConditions[index];
+            const vtxChannelActivationCondition_t *vtxChannelActivationCondition = vtxActivationCondition(vtxConfig(), index);
 
             if (isRangeActive(vtxChannelActivationCondition->auxChannelIndex, &vtxChannelActivationCondition->range)) {
 #if !ENABLE_OPERATOR_CONTROL
