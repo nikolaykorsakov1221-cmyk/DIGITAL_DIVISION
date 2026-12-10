@@ -39,7 +39,11 @@ PG_REGISTER_WITH_RESET_TEMPLATE(operatorControlConfig_t, operatorControlConfig, 
 
 PG_RESET_TEMPLATE(operatorControlConfig_t, operatorControlConfig,
     .stage1Forever = 1,
-    .upnGoEnabled = 0
+    .upnGoEnabled = 0,
+    .upnGoArmTime = UPNGO_ARM_TIME_MIN,
+    .upnGoAirTime = UPNGO_AIR_TIME_MIN,
+    .upnGoThrottle = UPNGO_CLIMB_THROTTLE,
+    .upnGoLinkQuality = 50
 );
 
 static upnGoState_e state;
@@ -48,12 +52,16 @@ static bool recovering;
 static bool takingOver;
 static uint32_t recoveryStartedAt;
 static uint32_t armedAt;
+static float climbThrottle;
+static bool selectorValid;
+static bool selectorLearned;
+static float liveSelector;
+static float learnedSelector;
 static float heldChannels[MAX_SUPPORTED_RC_CHANNEL_COUNT];
 
-bool mltParseRule(const char *text, unsigned *index, mltRule_t *rule)
+static bool parseUnsignedValues(const char *text, unsigned *values, unsigned count)
 {
-    unsigned values[4];
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < count; i++) {
         while (*text == ' ' || *text == '\t') {
             text++;
         }
@@ -75,7 +83,24 @@ bool mltParseRule(const char *text, unsigned *index, mltRule_t *rule)
     while (*text == ' ' || *text == '\t') {
         text++;
     }
-    if (*text || values[0] >= MLT_RULE_COUNT || values[1] >= MAX_AUX_CHANNEL_COUNT
+    return !*text;
+}
+
+bool mltParseAux(const char *text, uint8_t *auxIndex)
+{
+    unsigned value;
+    if (!parseUnsignedValues(text, &value, 1) || value >= MAX_AUX_CHANNEL_COUNT) {
+        return false;
+    }
+    *auxIndex = value;
+    return true;
+}
+
+bool mltParseRule(const char *text, unsigned *index, mltRule_t *rule)
+{
+    unsigned values[4];
+    if (!parseUnsignedValues(text, values, 4)
+        || values[0] >= MLT_RULE_COUNT || values[1] >= MAX_AUX_CHANNEL_COUNT
         || values[2] < CHANNEL_RANGE_MIN || values[3] < values[2]
         || (values[2] - CHANNEL_RANGE_MIN) % 25 || (values[3] - CHANNEL_RANGE_MIN) % 25) {
         return false;
@@ -89,6 +114,13 @@ bool mltParseRule(const char *text, unsigned *index, mltRule_t *rule)
 
 bool mltIsSelected(const float *raw, uint8_t count, uint16_t validMin, uint16_t validMax)
 {
+    if (operatorControlConfig()->mltLearnChannel) {
+        const unsigned channel = NON_AUX_CHANNEL_COUNT + operatorControlConfig()->mltLearnChannel - 1;
+        if (!raw || channel >= count || !(raw[channel] >= validMin && raw[channel] <= validMax)) {
+            return false;
+        }
+        return !selectorLearned || fabsf(raw[channel] - learnedSelector) <= MLT_SELECTOR_TOLERANCE_US;
+    }
     bool configured = false;
     for (unsigned i = 0; i < MLT_RULE_COUNT; i++) {
         const mltRule_t *rule = &operatorControlConfig()->rules[i];
@@ -116,10 +148,13 @@ void operatorControlInit(const float *initialChannels)
 {
     memcpy(heldChannels, initialChannels, sizeof(heldChannels));
     state = operatorControlConfig()->upnGoEnabled ? UPNGO_WAITING : UPNGO_DISABLED;
+    selectorValid = false;
+    selectorLearned = false;
     selected = mltIsSelected(NULL, 0, 0, 0);
     recovering = false;
     takingOver = false;
     armedAt = 0;
+    climbThrottle = 1000.0f;
 }
 
 bool operatorControlIsAutonomous(void)
@@ -153,13 +188,21 @@ upnGoState_e operatorControlState(void)
 }
 
 void operatorControlUpdate(uint32_t nowMs, bool freshFrame, bool validSignal,
-    const float *raw, uint8_t count, uint16_t validMin, uint16_t validMax, uint32_t recoveryMs)
+    const float *raw, uint8_t count, uint16_t validMin, uint16_t validMax, uint32_t recoveryMs,
+    uint16_t linkQuality)
 {
     takingOver = false;
-    if (!validSignal) {
+    const bool goodQuality = linkQuality >= operatorControlConfig()->upnGoLinkQuality;
+    if (!validSignal || !goodQuality) {
         recovering = false;
     }
     if (freshFrame) {
+        const unsigned selectorChannel = NON_AUX_CHANNEL_COUNT + operatorControlConfig()->mltLearnChannel - 1;
+        selectorValid = operatorControlConfig()->mltLearnChannel && validSignal
+            && selectorChannel < count && raw[selectorChannel] >= validMin && raw[selectorChannel] <= validMax;
+        if (selectorValid) {
+            liveSelector = raw[selectorChannel];
+        }
         selected = validSignal && mltIsSelected(raw, count, validMin, validMax);
         if (!selected) {
             recovering = false;
@@ -167,22 +210,33 @@ void operatorControlUpdate(uint32_t nowMs, bool freshFrame, bool validSignal,
             if (state == UPNGO_WAITING || state == UPNGO_ARM_REQUESTED) {
                 // One addressed, valid packet cancels a launch that has not armed.
                 state = UPNGO_FINISHED;
-            } else if (state == UPNGO_CLIMBING || state == UPNGO_LANDING) {
+            } else if ((state == UPNGO_CLIMBING || state == UPNGO_LANDING) && goodQuality) {
                 if (!recovering) {
                     recovering = true;
                     recoveryStartedAt = nowMs;
                 } else if (cmp32(nowMs, recoveryStartedAt) >= (int32_t)MAX(recoveryMs, 100U)) {
                     state = UPNGO_FINISHED;
                     takingOver = true;
+                    if (selectorValid && !selectorLearned) {
+                        learnedSelector = liveSelector;
+                        selectorLearned = true;
+                    }
                 }
             }
         }
     }
 
-    if (state == UPNGO_WAITING && cmp32(nowMs, UPNGO_BOOT_DELAY_MS) >= 0) {
+    const uint32_t bootDelay = operatorControlConfig()->upnGoArmTime * 1000U;
+    const uint32_t airTime = operatorControlConfig()->upnGoAirTime * 1000U;
+    if (state == UPNGO_WAITING && cmp32(nowMs, bootDelay) >= 0) {
         state = UPNGO_ARM_REQUESTED;
-    } else if (state == UPNGO_CLIMBING && cmp32(nowMs, armedAt) >= (int32_t)UPNGO_CLIMB_TIME_MS) {
+    } else if (state == UPNGO_CLIMBING && cmp32(nowMs, armedAt) >= (int32_t)airTime) {
         state = UPNGO_LANDING;
+    }
+    if (state == UPNGO_CLIMBING) {
+        const int32_t elapsed = constrain(cmp32(nowMs, armedAt), 0, UPNGO_THROTTLE_RAMP_MS);
+        climbThrottle = 1000.0f + (operatorControlConfig()->upnGoThrottle - 1000.0f)
+            * elapsed / UPNGO_THROTTLE_RAMP_MS;
     }
 }
 
@@ -192,15 +246,19 @@ void operatorControlApply(float *channels, bool validSignal)
         for (unsigned i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
             channels[i] = rcUsToNorm(i < NON_AUX_CHANNEL_COUNT ? 1500 : 1000);
         }
-        const unsigned throttle = state == UPNGO_ARM_REQUESTED ? 1000
-            : state == UPNGO_LANDING ? UPNGO_LAND_THROTTLE : UPNGO_CLIMB_THROTTLE;
+        const float throttle = state == UPNGO_ARM_REQUESTED ? 1000.0f
+            : state == UPNGO_LANDING ? UPNGO_LAND_THROTTLE : climbThrottle;
         channels[THROTTLE] = rcUsToNorm(throttle);
-        channels[NON_AUX_CHANNEL_COUNT + UPNGO_MODE_AUX_INDEX] = rcUsToNorm(UPNGO_MODE_VALUE);
     } else if (validSignal) {
         if (selected) {
             memcpy(heldChannels, channels, sizeof(heldChannels));
         } else {
+            const unsigned selectorChannel = NON_AUX_CHANNEL_COUNT + operatorControlConfig()->mltLearnChannel - 1;
+            const float selector = selectorChannel < MAX_SUPPORTED_RC_CHANNEL_COUNT ? channels[selectorChannel] : 0;
             memcpy(channels, heldChannels, sizeof(heldChannels));
+            if (operatorControlConfig()->mltLearnChannel && selectorChannel < MAX_SUPPORTED_RC_CHANNEL_COUNT) {
+                channels[selectorChannel] = selector;
+            }
         }
     }
     // Real link loss keeps the receiver's Stage 1 fallback values.
@@ -208,8 +266,13 @@ void operatorControlApply(float *channels, bool validSignal)
 
 void operatorControlOnArmed(uint32_t nowMs)
 {
+    if (state != UPNGO_ARM_REQUESTED && selectorValid && !selectorLearned) {
+        learnedSelector = liveSelector;
+        selectorLearned = true;
+    }
     if (state == UPNGO_ARM_REQUESTED) {
         armedAt = nowMs;
+        climbThrottle = 1000.0f;
         state = UPNGO_CLIMBING;
         recovering = false;
     } else if (state == UPNGO_WAITING) {

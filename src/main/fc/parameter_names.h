@@ -23,6 +23,12 @@
 #if ENABLE_OPERATOR_CONTROL
 #define PARAM_NAME_FAILSAFE_STAGE1_FOREVER "failsafe_stage1_forever"
 #define PARAM_NAME_UPNGO_ENABLED "upngo_enabled"
+#define PARAM_NAME_DD_ETERNAL_FAILSAFE "DD_eternal_failsafe"
+#define PARAM_NAME_DD_UNG "DD_UNG"
+#define PARAM_NAME_DD_UNG_ARMTIME "DD_UNG_armtime"
+#define PARAM_NAME_DD_UNG_AIRTIME "DD_UNG_airtime"
+#define PARAM_NAME_DD_UNG_THROTLE "DD_UNG_throtle"
+#define PARAM_NAME_DD_UNG_LQ "DD_UNG_lq"
 #endif
 
 #define PARAM_NAME_GYRO_HARDWARE_LPF "gyro_hardware_lpf"

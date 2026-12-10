@@ -1168,3 +1168,6 @@ extern struct linker_symbol __fontdata_end;
 #if !defined(ENABLE_OPERATOR_CONTROL)
 #define ENABLE_OPERATOR_CONTROL 0
 #endif
+#if ENABLE_OPERATOR_CONTROL && !defined(USE_RX_LINK_QUALITY_INFO)
+#define USE_RX_LINK_QUALITY_INFO
+#endif

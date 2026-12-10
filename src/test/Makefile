@@ -31,7 +31,10 @@ VPATH := $(VPATH):$(USER_DIR):$(TEST_DIR)
 #   <test_name>_BLACKLIST (targets to exclude from an expanded test's run)
 
 operator_control_unittest_SRC := \
-        $(USER_DIR)/fc/operator_control.c
+        $(USER_DIR)/fc/operator_control.c \
+        $(USER_DIR)/pg/pg.c \
+        $(USER_DIR)/common/crc.c \
+        $(USER_DIR)/common/streambuf.c
 
 operator_control_unittest_DEFINES := ENABLE_OPERATOR_CONTROL=1
 
@@ -287,6 +290,7 @@ blackbox_encoding_unittest_SRC :=  \
 		$(USER_DIR)/common/typeconversion.c
 
 cli_unittest_SRC := \
+        $(USER_DIR)/fc/operator_control.c \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/printf.c \
@@ -303,6 +307,7 @@ cli_unittest_SRC := \
 		$(USER_DIR)/common/typeconversion.c
 
 cli_unittest_DEFINES := \
+        ENABLE_OPERATOR_CONTROL=1 \
 		USE_OSD= \
 		USE_CLI= \
 		USE_MSP_CLI_COMMAND= \
@@ -629,7 +634,7 @@ rx_rx_unittest_SRC := \
 		$(USER_DIR)/config/feature.c \
 		$(USER_DIR)/pg/rx.c
 
-rx_rx_unittest_DEFINES := ENABLE_OPERATOR_CONTROL=1
+rx_rx_unittest_DEFINES := ENABLE_OPERATOR_CONTROL=1 USE_RX_LINK_QUALITY_INFO=
 
 rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \

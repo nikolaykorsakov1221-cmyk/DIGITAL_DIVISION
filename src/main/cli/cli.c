@@ -108,6 +108,7 @@ bool cliMode = false;
 #include "fc/runtime_config.h"
 #if ENABLE_OPERATOR_CONTROL
 #include "fc/operator_control.h"
+#include "fc/parameter_names.h"
 #endif
 
 #include "flight/failsafe.h"
@@ -3480,6 +3481,34 @@ static void printMlt(dumpFlags_t dumpMask, const operatorControlConfig_t *config
         cliDumpPrintLinef(dumpMask, equalsDefault, format, i, rule->auxChannelIndex,
             MODE_STEP_TO_CHANNEL_VALUE(rule->range.startStep), MODE_STEP_TO_CHANNEL_VALUE(rule->range.endStep));
     }
+    const bool sameAux = defaults && config->mltLearnChannel == defaults->mltLearnChannel;
+    if (config->mltLearnChannel) {
+        cliDumpPrintLinef(dumpMask, sameAux, "DD_mlt aux %u", config->mltLearnChannel - 1);
+    }
+}
+
+RAM_CODE static void cliDdMlt(const char *cmdName, char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        if (operatorControlConfig()->mltLearnChannel) {
+            cliPrintLinef("DD_mlt aux %u", operatorControlConfig()->mltLearnChannel - 1);
+        } else {
+            cliPrintLine("DD_mlt off");
+        }
+    } else if (!strcasecmp(cmdline, "off") || !strcasecmp(cmdline, "reset")) {
+        operatorControlConfigMutable()->mltLearnChannel = 0;
+        memset(operatorControlConfigMutable()->rules, 0, sizeof(operatorControlConfigMutable()->rules));
+    } else {
+        uint8_t aux;
+        if (strncasecmp(cmdline, "aux", 3) || (cmdline[3] != ' ' && cmdline[3] != '\t')
+            || !mltParseAux(cmdline + 4, &aux)) {
+            cliShowParseError(cmdName);
+            return;
+        }
+        memset(operatorControlConfigMutable()->rules, 0, sizeof(operatorControlConfigMutable()->rules));
+        operatorControlConfigMutable()->mltLearnChannel = aux + 1;
+        cliPrintLinef("DD_mlt aux %u", aux);
+    }
 }
 
 RAM_CODE static void cliMlt(const char *cmdName, char *cmdline)
@@ -3488,6 +3517,7 @@ RAM_CODE static void cliMlt(const char *cmdName, char *cmdline)
         printMlt(DUMP_MASTER, operatorControlConfig(), NULL, NULL);
     } else if (!strcmp(cmdline, "reset")) {
         memset(operatorControlConfigMutable()->rules, 0, sizeof(operatorControlConfigMutable()->rules));
+        operatorControlConfigMutable()->mltLearnChannel = 0;
     } else {
         unsigned index;
         mltRule_t rule;
@@ -3496,6 +3526,7 @@ RAM_CODE static void cliMlt(const char *cmdName, char *cmdline)
             return;
         }
         operatorControlConfigMutable()->rules[index] = rule;
+        operatorControlConfigMutable()->mltLearnChannel = 0;
         cliDumpPrintLinef(0, false, "mlt %u %u %u %u", index, rule.auxChannelIndex,
             MODE_STEP_TO_CHANNEL_VALUE(rule.range.startStep), MODE_STEP_TO_CHANNEL_VALUE(rule.range.endStep));
     }
@@ -5688,6 +5719,20 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
         cliGet(cmdName, cmdline);
     }
 }
+
+#if ENABLE_OPERATOR_CONTROL
+RAM_CODE static void cliDdSetting(const char *cmdName, char *cmdline)
+{
+    // Accept both "set DD_UNG = ON" and "DD_UNG = ON".
+    char setting[64];
+    if (strlen(cmdName) + strlen(cmdline) + 2 > sizeof(setting)) {
+        cliShowParseError(cmdName);
+        return;
+    }
+    tfp_sprintf(setting, "%s %s", cmdName, cmdline);
+    cliSet(cmdName, setting);
+}
+#endif // ENABLE_OPERATOR_CONTROL
 
 #if defined(USE_SENSOR_NAMES)
 RAM_CODE static void cliSensorHardware(const char *cmdName, char *cmdline)
@@ -8826,6 +8871,15 @@ const clicmd_t cmdTable[] = {
 #ifdef USE_LED_STRIP_STATUS_MODE
         CLI_COMMAND_DEF("color", "configure colors", NULL, cliColor),
 #endif
+#if ENABLE_OPERATOR_CONTROL
+    CLI_COMMAND_DEF(PARAM_NAME_DD_ETERNAL_FAILSAFE, "hold failsafe Stage 1", "[= OFF|ON]", cliDdSetting),
+    CLI_COMMAND_DEF("DD_mlt", "learn the selector at first arm or autonomous takeover", "[aux <0..13>|off]", cliDdMlt),
+    CLI_COMMAND_DEF(PARAM_NAME_DD_UNG, "enable automatic launch", "[= OFF|ON]", cliDdSetting),
+    CLI_COMMAND_DEF(PARAM_NAME_DD_UNG_AIRTIME, "set climb duration in seconds", "[= 60..600]", cliDdSetting),
+    CLI_COMMAND_DEF(PARAM_NAME_DD_UNG_ARMTIME, "set boot delay in seconds", "[= 30..600]", cliDdSetting),
+    CLI_COMMAND_DEF(PARAM_NAME_DD_UNG_LQ, "set takeover link quality percent", "[= 40..100]", cliDdSetting),
+    CLI_COMMAND_DEF(PARAM_NAME_DD_UNG_THROTLE, "set climb throttle in microseconds", "[= 999..2000]", cliDdSetting),
+#endif // ENABLE_OPERATOR_CONTROL
     CLI_COMMAND_DEF("defaults", "reset to defaults and reboot", "{nosave}", cliDefaults),
     CLI_COMMAND_DEF("diff", "list configuration changes from default", "[master|profile|rates|hardware|all] {defaults|bare}", cliDiff),
 #ifdef USE_RESOURCE_MGMT

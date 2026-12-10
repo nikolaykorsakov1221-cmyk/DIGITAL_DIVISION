@@ -38,6 +38,8 @@ extern "C" {
     #include "config/config.h"
     #include "fc/rc_adjustments.h"
     #include "fc/runtime_config.h"
+    #include "fc/operator_control.h"
+    #include "fc/parameter_names.h"
     #include "flight/mixer.h"
     #include "flight/pid.h"
     #include "flight/servos.h"
@@ -72,6 +74,8 @@ extern "C" {
     } unitTest32_t;
 
     const clivalue_t valueTable[] = {
+        { .name = PARAM_NAME_DD_UNG, .type = VAR_UINT8 | MODE_LOOKUP | MASTER_VALUE, .config = { .lookup = { TABLE_OFF_ON }}, .pgn = PG_OPERATOR_CONTROL_CONFIG, .offset = offsetof(operatorControlConfig_t, upnGoEnabled) },
+        { .name = PARAM_NAME_DD_UNG_ARMTIME, .type = VAR_UINT16 | MASTER_VALUE, .config = { .minmaxUnsigned = { UPNGO_ARM_TIME_MIN, UPNGO_ARM_TIME_MAX }}, .pgn = PG_OPERATOR_CONTROL_CONFIG, .offset = offsetof(operatorControlConfig_t, upnGoArmTime) },
         { .name = "array_unit_test",   .type = VAR_INT8  | MODE_ARRAY  | MASTER_VALUE, .config = { .array = { .length = 3}},                     .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "str_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, 0 }},                      .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "wos_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, STRING_FLAGS_WRITEONCE }}, .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
@@ -79,7 +83,8 @@ extern "C" {
         { .name = "i32_unit_test",     .type = VAR_INT32  | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = 1000000 },                        .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, i32) },
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
-    const lookupTableEntry_t lookupTables[] = {};
+    const char * const offOn[] = { "OFF", "ON" };
+    const lookupTableEntry_t lookupTables[] = { { offOn, 2 } };
     static const char *stubIdentifierName(int) { return "NONE"; }
     static bool stubIdentifierValue(const char *, int *value) { *value = SERIAL_PORT_NONE; return true; }
     static const char *stubIdentifierNameAt(unsigned index) { return index == 0 ? "NONE" : NULL; }
@@ -614,6 +619,36 @@ TEST(CLIUnittest, TestCliExecuteCommandGuards)
     cliMode = true; // already in a CLI session -> must refuse to avoid clobbering state
     EXPECT_EQ(CLI_COMMAND_REFUSED, cliExecuteCommand("version", buf, sizeof(buf)));
     cliMode = false;
+}
+
+TEST(CLIUnittest, DdSettingCommandsAcceptDirectAndSetForms)
+{
+    char buf[128];
+    cliOutputReset();
+    cliExecuteCommand("DD_UnG = on", buf, sizeof(buf));
+    EXPECT_EQ(1, operatorControlConfig()->upnGoEnabled);
+    EXPECT_NE(nullptr, strstr(cliOutput, "DD_UNG set to ON"));
+    cliExecuteCommand("set dd_ung = off", buf, sizeof(buf));
+    EXPECT_EQ(0, operatorControlConfig()->upnGoEnabled);
+    cliExecuteCommand("DD_UNG_armtime = 600", buf, sizeof(buf));
+    EXPECT_EQ(600, operatorControlConfig()->upnGoArmTime);
+    cliExecuteCommand("DD_UNG_armtime = 601", buf, sizeof(buf));
+    EXPECT_EQ(600, operatorControlConfig()->upnGoArmTime);
+}
+
+TEST(CLIUnittest, DdMltAcceptsZeroBasedAuxAndRejectsInvalidArguments)
+{
+    char buf[128];
+    cliExecuteCommand("DD_mlt aux 0", buf, sizeof(buf));
+    EXPECT_EQ(1, operatorControlConfig()->mltLearnChannel);
+    cliExecuteCommand("DD_mlt aux 13", buf, sizeof(buf));
+    EXPECT_EQ(14, operatorControlConfig()->mltLearnChannel);
+    for (const char *cmd : { "DD_mlt aux 14", "DD_mlt aux -1", "DD_mlt aux 1 extra", "DD_mlt aux" }) {
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_EQ(14, operatorControlConfig()->mltLearnChannel) << cmd;
+    }
+    cliExecuteCommand("DD_mlt off", buf, sizeof(buf));
+    EXPECT_EQ(0, operatorControlConfig()->mltLearnChannel);
 }
 
 // An inline comment must not be read as the 'nosave' argument: processCharacter() strips the

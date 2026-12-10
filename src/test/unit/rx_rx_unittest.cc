@@ -28,6 +28,7 @@ extern "C" {
     #include "drivers/io.h"
     #include "fc/rc_controls.h"
     #include "fc/operator_control.h"
+    extern const operatorControlConfig_t pgResetTemplate_operatorControlConfig;
     #include "fc/runtime_config.h"
     #include "flight/failsafe.h"
     #include "rx/rx.h"
@@ -217,9 +218,12 @@ protected:
     void SetUp() override
     {
         testMillis = 1000;
+        linkQualitySource = LQ_SOURCE_RX_PROTOCOL_CRSF;
+        setLinkQualityDirect(100);
         stage2Active = false;
         memset(&rcModeActivationMask, 0, sizeof(rcModeActivationMask));
-        memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+        *operatorControlConfigMutable() = pgResetTemplate_operatorControlConfig;
+        operatorControlConfigMutable()->stage1Forever = 0;
         memset(rxConfigMutable(), 0, sizeof(rxConfig_t));
         rxConfigMutable()->midrc = 1500;
         rxConfigMutable()->rx_min_usec = 885;
@@ -312,9 +316,9 @@ TEST_F(OperatorRxTest, LandingTakeoverUsesLiveAuxInSameRxCycle)
 {
     operatorControlConfigMutable()->upnGoEnabled = 1;
     operatorControlInit(rcData);
-    operatorControlUpdate(30000, false, false, incoming, 16, 885, 2115, 100);
+    operatorControlUpdate(30000, false, false, incoming, 16, 885, 2115, 100, 0);
     operatorControlOnArmed(30000);
-    operatorControlUpdate(90000, false, false, incoming, 16, 885, 2115, 100);
+    operatorControlUpdate(90000, false, false, incoming, 16, 885, 2115, 100, 0);
     stage2Active = true;
     for (unsigned i = 0; i < 16; i++) {
         incoming[i] = 1100 + i * 30;
@@ -327,6 +331,44 @@ TEST_F(OperatorRxTest, LandingTakeoverUsesLiveAuxInSameRxCycle)
     for (unsigned i = 0; i < 16; i++) {
         EXPECT_FLOAT_EQ(rcUsToNorm(incoming[i]), rcData[i]) << i;
     }
+}
+
+TEST_F(OperatorRxTest, SbusQualityCountsReportedFramesAndIgnoresPendingPolls)
+{
+    linkQualitySource = LQ_SOURCE_NONE;
+    for (uint32_t i = 0; i < 16; i++) {
+        frame(1100 + i * 10, RX_FRAME_COMPLETE | RX_FRAME_DROPPED);
+    }
+    EXPECT_EQ(0, rxGetLinkQualityPercent());
+    for (uint32_t i = 0; i < 16; i++) {
+        frame(1300 + i * 10);
+    }
+    ASSERT_EQ(100, rxGetLinkQualityPercent());
+    for (uint32_t i = 0; i < 50; i++) {
+        frame(1460 + i, RX_FRAME_PENDING);
+    }
+    EXPECT_EQ(100, rxGetLinkQualityPercent());
+    for (uint32_t i = 0; i < 8; i++) {
+        frame(1600 + i * 10, RX_FRAME_COMPLETE | RX_FRAME_DROPPED);
+    }
+    EXPECT_EQ(50, rxGetLinkQualityPercent());
+}
+
+TEST_F(OperatorRxTest, LowCrsfQualityCannotReleaseAutonomousControl)
+{
+    operatorControlConfigMutable()->upnGoEnabled = 1;
+    operatorControlInit(rcData);
+    operatorControlUpdate(30000, false, false, incoming, 16, 885, 2115, 100, 0);
+    operatorControlOnArmed(30000);
+    incoming[AUX2] = 1600;
+    setLinkQualityDirect(49);
+    frame(31000);
+    frame(32000);
+    EXPECT_TRUE(operatorControlIsAutonomous());
+    setLinkQualityDirect(50);
+    frame(33000);
+    frame(33100);
+    EXPECT_FALSE(operatorControlIsAutonomous());
 }
 
 // STUBS

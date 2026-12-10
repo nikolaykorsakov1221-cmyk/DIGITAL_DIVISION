@@ -33,6 +33,7 @@ extern "C" {
     #include "fc/controlrate_profile.h"
     #include "fc/core.h"
     #include "fc/operator_control.h"
+    extern const operatorControlConfig_t pgResetTemplate_operatorControlConfig;
     #include "fc/rc_controls.h"
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
@@ -125,7 +126,8 @@ class ArmingPreventionTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
-        memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+        *operatorControlConfigMutable() = pgResetTemplate_operatorControlConfig;
+        operatorControlConfigMutable()->stage1Forever = 0;
         operatorControlInit(rcData);
     }
 };
@@ -1104,24 +1106,26 @@ protected:
         failsafeConfigMutable()->failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
         currentPidProfile = &pidProfile;
         currentControlRateProfile = &rateProfile;
-        memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+        *operatorControlConfigMutable() = pgResetTemplate_operatorControlConfig;
+        operatorControlConfigMutable()->stage1Forever = 0;
         operatorControlConfigMutable()->upnGoEnabled = 1;
         operatorControlInit(rcData);
-        operatorControlUpdate(30000, false, false, nullptr, 0, 885, 2115, 100);
+        operatorControlUpdate(30000, false, false, nullptr, 0, 885, 2115, 100, 0);
         operatorControlApply(rcData, false);
         updateActivatedModes();
         setArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
     }
 };
 
-TEST_F(UpnGoArmingTest, ArmsWithoutRxWhenHorizonAndSensorsAreReady)
+TEST_F(UpnGoArmingTest, ArmsWithoutRxOrAuxModeAssignmentWhenSensorsAreReady)
 {
-    ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+    ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+    ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
     tryArm();
     EXPECT_TRUE(ARMING_FLAG(ARMED)) << getArmingDisableFlags();
     EXPECT_EQ(UPNGO_CLIMBING, operatorControlState());
     operatorControlApply(rcData, false);
-    EXPECT_FLOAT_EQ(rcUsToNorm(1650), rcData[THROTTLE]);
+    EXPECT_FLOAT_EQ(rcUsToNorm(1000), rcData[THROTTLE]);
 }
 
 TEST_F(UpnGoArmingTest, DoesNotBypassCalibrationOrCli)
@@ -1137,14 +1141,23 @@ TEST_F(UpnGoArmingTest, DoesNotBypassCalibrationOrCli)
     EXPECT_NE(0U, getArmingDisableFlags() & ARMING_DISABLED_CLI);
 }
 
-TEST_F(UpnGoArmingTest, RequiresAccelerometerAndHorizon)
+TEST_F(UpnGoArmingTest, AutonomousFlightForcesAngleWithoutAuxAssignment)
+{
+    tryArm();
+    ASSERT_TRUE(ARMING_FLAG(ARMED));
+    operatorControlApply(rcData, false);
+    processRxModes(simulationTime);
+    EXPECT_TRUE(FLIGHT_MODE(ANGLE_MODE));
+    EXPECT_FALSE(FLIGHT_MODE(HORIZON_MODE));
+}
+
+TEST_F(UpnGoArmingTest, RequiresAccelerometerAndRejectsThreeD)
 {
     sensorsClear(SENSOR_ACC);
     tryArm();
     EXPECT_FALSE(ARMING_FLAG(ARMED));
     sensorsSet(SENSOR_ACC);
-    rcData[AUX2] = rcUsToNorm(1000);
-    updateActivatedModes();
+    simulationFeatureFlags = FEATURE_3D;
     tryArm();
     EXPECT_FALSE(ARMING_FLAG(ARMED));
 }
@@ -1160,6 +1173,121 @@ TEST_F(UpnGoArmingTest, UnselectedMltPreventsPilotArm)
     unsetArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
     tryArm();
     EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+class BootRxArmingTest : public UpnGoArmingTest {
+protected:
+    float raw[MAX_SUPPORTED_RC_CHANNEL_COUNT];
+
+    void SetUp() override
+    {
+        UpnGoArmingTest::SetUp();
+        simulationTime = 1000000;
+        systemConfigMutable()->powerOnArmingGraceTime = 5;
+        setArmingDisabled(ARMING_DISABLED_BOOT_GRACE_TIME);
+        for (unsigned i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
+            raw[i] = i < NON_AUX_CHANNEL_COUNT ? 1500 : 1000;
+        }
+        raw[THROTTLE] = 1000;
+        raw[AUX3] = 1600;
+        simulationHaveRx = false;
+        updateArmingStatus();
+        operatorControlInit(rcData);
+    }
+
+    void receive(uint32_t nowMs, bool armSwitch)
+    {
+        simulationTime = nowMs * 1000;
+        simulationHaveRx = true;
+        raw[AUX1] = armSwitch ? 1900 : 1000;
+        for (unsigned i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
+            rcData[i] = rcUsToNorm(raw[i]);
+        }
+        operatorControlUpdate(nowMs, true, true, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 500, 100);
+        operatorControlApply(rcData, true);
+        unsetArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
+        updateActivatedModes();
+        updateArmingStatus();
+        processRcStickPositions();
+    }
+};
+
+TEST_F(BootRxArmingTest, EarlyBindCancelsAutoLaunchAndAllowsPilotArm)
+{
+    receive(1100, false);
+    ASSERT_EQ(UPNGO_FINISHED, operatorControlState());
+    receive(6000, false);
+    receive(6100, true);
+    EXPECT_TRUE(ARMING_FLAG(ARMED)) << getArmingDisableFlags();
+}
+
+TEST_F(BootRxArmingTest, EarlyBindWithSelectedMltAllowsPilotArmAfterThirtySeconds)
+{
+    auto &rule = operatorControlConfigMutable()->rules[0];
+    rule.auxChannelIndex = 2;
+    rule.range.startStep = CHANNEL_VALUE_TO_STEP(1500);
+    rule.range.endStep = CHANNEL_VALUE_TO_STEP(1700);
+    operatorControlInit(rcData);
+    receive(1100, false);
+    ASSERT_EQ(UPNGO_FINISHED, operatorControlState());
+    for (unsigned now = 1200; now <= 30100; now += 100) {
+        receive(now, false);
+        ASSERT_FALSE(ARMING_FLAG(ARMED));
+    }
+    receive(30200, true);
+    EXPECT_TRUE(ARMING_FLAG(ARMED)) << getArmingDisableFlags();
+}
+
+TEST_F(BootRxArmingTest, EarlyArmDuringBootGraceRequiresSwitchOffThenOn)
+{
+    receive(1100, false);
+    receive(1200, true);
+    ASSERT_FALSE(ARMING_FLAG(ARMED));
+    receive(6000, true);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_NE(0U, getArmingDisableFlags() & ARMING_DISABLED_ARM_SWITCH);
+    receive(6100, false);
+    receive(6200, true);
+    EXPECT_TRUE(ARMING_FLAG(ARMED)) << getArmingDisableFlags();
+}
+
+TEST_F(UpnGoArmingTest, ThrottleLockAppliesToEveryDisarmReason)
+{
+    const flightLogDisarmReason_e reasons[] = {
+        DISARM_REASON_ARMING_DISABLED, DISARM_REASON_FAILSAFE, DISARM_REASON_THROTTLE_TIMEOUT,
+        DISARM_REASON_STICKS, DISARM_REASON_SWITCH, DISARM_REASON_CRASH_PROTECTION,
+        DISARM_REASON_RUNAWAY_TAKEOFF, DISARM_REASON_GPS_RESCUE, DISARM_REASON_SERIAL_COMMAND,
+        DISARM_REASON_LANDING, DISARM_REASON_CRASHFLIP, DISARM_REASON_LAUNCH_ABORT, DISARM_REASON_SYSTEM
+    };
+    for (const auto reason : reasons) {
+        ENABLE_ARMING_FLAG(ARMED);
+        rcData[THROTTLE] = rcUsToNorm(1550);
+        disarm(reason);
+        ASSERT_TRUE(ARMING_FLAG(ARMED)) << reason;
+        rcData[THROTTLE] = rcUsToNorm(rxConfig()->mincheck);
+        disarm(reason);
+        ASSERT_TRUE(ARMING_FLAG(ARMED)) << reason;
+        rcData[THROTTLE] = rcUsToNorm(rxConfig()->mincheck - 1);
+        disarm(reason);
+        EXPECT_FALSE(ARMING_FLAG(ARMED)) << reason;
+    }
+}
+
+TEST_F(BootRxArmingTest, EarlyBindAllowsPilotArmAndLearnsCurrentMltValue)
+{
+    operatorControlConfigMutable()->mltLearnChannel = 3;
+    operatorControlInit(rcData);
+    raw[AUX3] = 1000;
+    receive(1100, false);
+    ASSERT_EQ(UPNGO_FINISHED, operatorControlState());
+    raw[AUX3] = 1900;
+    receive(6000, false);
+    receive(6100, true);
+    ASSERT_TRUE(ARMING_FLAG(ARMED)) << getArmingDisableFlags();
+    raw[AUX3] = 1000;
+    receive(6200, false);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    EXPECT_FALSE(operatorControlAllowsPilot());
 }
 
 // STUBS

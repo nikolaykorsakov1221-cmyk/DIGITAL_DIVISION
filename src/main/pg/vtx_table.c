@@ -31,7 +31,12 @@
 #include "drivers/vtx_common.h"
 #include "drivers/vtx_table.h"
 
+// The larger band arrays move the fields that follow them.
+#if ENABLE_OPERATOR_CONTROL
+PG_REGISTER_WITH_RESET_FN(vtxTableConfig_t, vtxTableConfig, PG_VTX_TABLE_CONFIG, 1);
+#else
 PG_REGISTER_WITH_RESET_FN(vtxTableConfig_t, vtxTableConfig, PG_VTX_TABLE_CONFIG, 0);
+#endif // ENABLE_OPERATOR_CONTROL
 
 void pgResetFn_vtxTableConfig(vtxTableConfig_t *config)
 {

@@ -37,6 +37,7 @@ extern "C" {
     #include "fc/rc_controls.h"
     #include "fc/core.h"
     #include "fc/operator_control.h"
+    extern const operatorControlConfig_t pgResetTemplate_operatorControlConfig;
 
     #include "flight/failsafe.h"
     #include "flight/flight_plan_nav.h"
@@ -57,6 +58,7 @@ extern "C" {
 
 uint32_t testFeatureMask = 0;
 throttleStatus_e throttleStatus = THROTTLE_HIGH;
+static bool disarmAllowed = true; // Model a rejected core disarm in the pending-disarm tests.
 
 enum {
     COUNTER_MW_DISARM = 0,
@@ -83,7 +85,8 @@ extern "C" bool gpsRescueConfiguredValue;
 
 void configureFailsafe(void)
 {
-    memset(operatorControlConfigMutable(), 0, sizeof(operatorControlConfig_t));
+    *operatorControlConfigMutable() = pgResetTemplate_operatorControlConfig;
+    operatorControlConfigMutable()->stage1Forever = 0;
     operatorControlInit(rcData);
     rxConfigMutable()->midrc = TEST_MID_RC;
     rxConfigMutable()->mincheck = TEST_MIN_CHECK;
@@ -251,6 +254,8 @@ TEST(FlightFailsafeTest, TestFailsafeCausesLanding)
     EXPECT_TRUE(failsafeIsActive());
     EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
 
+    // The DD throttle lock permits completion only in the low-throttle zone.
+    throttleStatus = THROTTLE_LOW;
     // adjust time to point just past the landing time
     sysTickUptime++;
     failsafeOnValidDataFailed();                    // confirm that we still have no valid data
@@ -590,6 +595,7 @@ TEST(FlightFailsafeTest, TestFailsafeSwitchModeStage2Land)
     EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
     EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
 
+    throttleStatus = THROTTLE_LOW; // Allow the global DD disarm lock to release.
     // one tick later, landing time has elapsed
     sysTickUptime ++;
 
@@ -768,7 +774,8 @@ TEST(FlightFailsafeTest, TestFailsafeGpsRescueProcedureLandsWhenUnconfigured)
     EXPECT_TRUE(failsafeIsActive());
     EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
 
-    // and the landing timer must actually disarm it
+    // The landing timer can disarm only with low throttle.
+    throttleStatus = THROTTLE_LOW;
     sysTickUptime += failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND + 1;
     failsafeOnValidDataFailed();
     failsafeUpdateState();
@@ -1038,7 +1045,7 @@ protected:
     void update(uint32_t now, bool valid = false)
     {
         sysTickUptime = now;
-        operatorControlUpdate(now, valid, valid, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 100);
+        operatorControlUpdate(now, valid, valid, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 100, 100);
         if (valid) {
             failsafeOnValidDataReceived();
         } else {
@@ -1081,23 +1088,56 @@ TEST_F(OperatorFailsafeTest, ExplicitStage2StillStartsLanding)
     EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
 }
 
-TEST_F(OperatorFailsafeTest, KillStillDisarms)
+TEST_F(OperatorFailsafeTest, RejectedKillWaitsForThrottleLockRelease)
 {
     failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_KILL;
     activateBoxFailsafe();
+    disarmAllowed = false;
     update(1000);
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+    EXPECT_EQ(FAILSAFE_LANDED, failsafePhase());
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    throttleStatus = THROTTLE_LOW;
+    disarmAllowed = true;
+    update(1001);
     EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
 }
 
-TEST_F(OperatorFailsafeTest, UpnGoLandingOverridesForeverAndTimesOut)
+TEST_F(OperatorFailsafeTest, RejectedDisarmCanRecoverWhenKillSwitchIsReleased)
+{
+    operatorControlConfigMutable()->upnGoEnabled = 0;
+    operatorControlInit(rcData);
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_KILL;
+    activateBoxFailsafe();
+    disarmAllowed = false;
+    update(1000);
+    deactivateBoxFailsafe();
+    raw[AUX2] = 1600;
+    update(1100, true);
+    update(1201, true);
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+    EXPECT_FALSE(failsafeIsActive());
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+    disarmAllowed = true;
+}
+
+TEST_F(OperatorFailsafeTest, UpnGoLandingOverridesForeverAndThrottleLockPreventsDisarm)
 {
     launch();
     update(90000);
     ASSERT_EQ(FAILSAFE_LANDING, failsafePhase());
     EXPECT_FLOAT_EQ(rcUsToNorm(1550), rcData[THROTTLE]);
     update(91001);
-    EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+    EXPECT_EQ(UPNGO_LANDING, operatorControlState());
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+    raw[AUX2] = 1600;
+    update(92000, true);
+    update(92100, true);
     EXPECT_EQ(UPNGO_FINISHED, operatorControlState());
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
 }
 
 TEST_F(OperatorFailsafeTest, UnselectedLiveReceiverCannotCancelUpnGoLanding)
@@ -1119,7 +1159,7 @@ TEST_F(OperatorFailsafeTest, TakeoverExitsLandingAtExactRecoveryBoundary)
     update(90100, true);
     sysTickUptime = 90200;
     // RX processing requests takeover before the stock failsafe timer updates.
-    operatorControlUpdate(sysTickUptime, true, true, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 100);
+    operatorControlUpdate(sysTickUptime, true, true, raw, MAX_SUPPORTED_RC_CHANNEL_COUNT, 885, 2115, 100, 100);
     ASSERT_TRUE(operatorControlTakingOver());
     failsafeUpdateState();
     EXPECT_FALSE(failsafeIsActive());
@@ -1168,7 +1208,11 @@ bool featureIsEnabled(uint32_t mask)
 
 void disarm(flightLogDisarmReason_e)
 {
+    if (!disarmAllowed) {
+        return;
+    }
     callCounts[COUNTER_MW_DISARM]++;
+    DISABLE_ARMING_FLAG(ARMED);
     operatorControlOnDisarm();
 }
 

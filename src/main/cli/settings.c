@@ -1039,6 +1039,12 @@ const clivalue_t valueTable[] = {
 #if ENABLE_OPERATOR_CONTROL
     { PARAM_NAME_FAILSAFE_STAGE1_FOREVER, VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_OFF_ON }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, stage1Forever) },
     { PARAM_NAME_UPNGO_ENABLED, VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_OFF_ON }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, upnGoEnabled) },
+    { PARAM_NAME_DD_ETERNAL_FAILSAFE, VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_OFF_ON }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, stage1Forever) },
+    { PARAM_NAME_DD_UNG, VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_OFF_ON }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, upnGoEnabled) },
+    { PARAM_NAME_DD_UNG_ARMTIME, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { UPNGO_ARM_TIME_MIN, UPNGO_ARM_TIME_MAX }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, upnGoArmTime) },
+    { PARAM_NAME_DD_UNG_AIRTIME, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { UPNGO_AIR_TIME_MIN, UPNGO_AIR_TIME_MAX }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, upnGoAirTime) },
+    { PARAM_NAME_DD_UNG_THROTLE, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { UPNGO_THROTTLE_MIN, UPNGO_THROTTLE_MAX }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, upnGoThrottle) },
+    { PARAM_NAME_DD_UNG_LQ, VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { UPNGO_LQ_MIN, UPNGO_LQ_MAX }, PG_OPERATOR_CONTROL_CONFIG, offsetof(operatorControlConfig_t, upnGoLinkQuality) },
 #endif
     { "failsafe_delay",             VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { FAILSAFE_DELAY_MIN, FAILSAFE_DELAY_MAX }, PG_FAILSAFE_CONFIG, offsetof(failsafeConfig_t, failsafe_delay) },
     { "failsafe_landing_time",      VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { 0, FAILSAFE_LANDING_TIME_MAX }, PG_FAILSAFE_CONFIG, offsetof(failsafeConfig_t, failsafe_landing_time) },

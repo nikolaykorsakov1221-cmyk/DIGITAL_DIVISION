@@ -89,6 +89,7 @@ static vtxDevType_e testDeviceType;
 static uint8_t testBand;
 static uint8_t testChannel;
 static uint16_t testFrequency;
+static uint8_t testPower;
 static bool testRangeActive = true;
 
 static const vtxVTable_t testVTable = {
@@ -96,11 +97,11 @@ static const vtxVTable_t testVTable = {
     [](const vtxDevice_t *) { return testDeviceType; },
     [](const vtxDevice_t *) { return true; },
     [](vtxDevice_t *, uint8_t band, uint8_t channel) { testBand = band; testChannel = channel; },
-    [](vtxDevice_t *, uint8_t) {},
+    [](vtxDevice_t *, uint8_t power) { testPower = power; },
     [](vtxDevice_t *, uint8_t) {},
     [](vtxDevice_t *, uint16_t frequency) { testFrequency = frequency; },
     [](const vtxDevice_t *, uint8_t *band, uint8_t *channel) { *band = testBand; *channel = testChannel; return true; },
-    [](const vtxDevice_t *, uint8_t *) { return false; },
+    [](const vtxDevice_t *, uint8_t *power) { *power = testPower; return true; },
     [](const vtxDevice_t *, uint16_t *frequency) { *frequency = testFrequency; return true; },
     [](const vtxDevice_t *, unsigned *) { return false; },
     nullptr,
@@ -115,6 +116,7 @@ protected:
         testDeviceType = GetParam();
         testBand = testChannel = 1;
         testFrequency = 5800;
+        testPower = 1;
         testRangeActive = true;
         memset(vtxConfigMutable(), 0, sizeof(vtxConfig_t));
         memset(vtxSettingsConfigMutable(), 0, sizeof(vtxSettingsConfig_t));
@@ -122,6 +124,7 @@ protected:
         vtxSettingsConfigMutable()->channel = 1;
         vtxTableBandCount = 1;
         vtxTableChannelCount = 2;
+        vtxTablePowerLevels = 3;
         vtxTableFrequency[0][0] = 5800;
         vtxTableFrequency[0][1] = 5825;
         vtxTableIsFactoryBand[0] = true;
@@ -167,6 +170,41 @@ TEST_P(ArmedVtxTest, UserFrequencyChangesWhileArmed)
     vtxSettingsConfigMutable()->freq = 5825;
     process();
     EXPECT_EQ(5825, testFrequency);
+}
+
+TEST_P(ArmedVtxTest, RuleChangesPowerWhileArmed)
+{
+    auto &rule = vtxConfigMutable()->vtxChannelActivationConditions[0];
+    rule.power = 3;
+    vtxUpdateActivatedChannel();
+    ASSERT_EQ(3, vtxSettingsConfig()->power);
+    process();
+    EXPECT_EQ(3, testPower);
+}
+
+TEST_P(ArmedVtxTest, TwelfthCustomBandUsesItsFrequencyWhileArmed)
+{
+    ASSERT_EQ(12, VTX_TABLE_MAX_BANDS);
+    memset(vtxTableConfigMutable(), 0, sizeof(vtxTableConfig_t));
+    vtxTableConfigMutable()->bands = 12;
+    vtxTableConfigMutable()->channels = 8;
+    vtxTableConfigMutable()->frequency[11][7] = 5900;
+    vtxTableConfigMutable()->bandLetters[11] = 'L';
+    vtxTableInit();
+    EXPECT_EQ('L', vtxCommonLookupBandLetter(&testDevice, 12));
+    EXPECT_EQ(5900, vtxCommonLookupFrequency(&testDevice, 12, 8));
+    EXPECT_EQ(0, vtxCommonLookupFrequency(&testDevice, 13, 1));
+    auto &rule = vtxConfigMutable()->vtxChannelActivationConditions[0];
+    rule.band = 12;
+    rule.channel = 8;
+    vtxUpdateActivatedChannel();
+    ASSERT_EQ(12, vtxSettingsConfig()->band);
+    ASSERT_EQ(8, vtxSettingsConfig()->channel);
+    process();
+    EXPECT_EQ(5900, testFrequency);
+    prepareMspFrame(mspFrame);
+    EXPECT_EQ(12, mspFrame[1]);
+    EXPECT_EQ(12, mspFrame[12]);
 }
 
 INSTANTIATE_TEST_SUITE_P(Protocols, ArmedVtxTest,

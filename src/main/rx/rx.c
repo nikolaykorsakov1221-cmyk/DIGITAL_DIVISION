@@ -524,14 +524,20 @@ void rxSetRfMode(uint8_t rfModeValue)
 }
 #endif
 
-static void setLinkQuality(bool validFrame, timeDelta_t currentDeltaTimeUs)
+static void setLinkQuality(uint8_t frameStatus, timeDelta_t currentDeltaTimeUs)
 {
+    const bool validFrame = (frameStatus & RX_FRAME_COMPLETE) && !(frameStatus & (RX_FRAME_FAILSAFE | RX_FRAME_DROPPED));
     static uint16_t rssiSum = 0;
     static uint16_t rssiCount = 0;
     static timeDelta_t resampleTimeUs = 0;
 
 #ifdef USE_RX_LINK_QUALITY_INFO
-    if (linkQualitySource == LQ_SOURCE_NONE) {
+    if (linkQualitySource == LQ_SOURCE_NONE
+#if ENABLE_OPERATOR_CONTROL
+        // Pending polls are not missing SBUS frames.
+        && (frameStatus & (RX_FRAME_COMPLETE | RX_FRAME_FAILSAFE | RX_FRAME_DROPPED))
+#endif // ENABLE_OPERATOR_CONTROL
+    ) {
         // calculate new sample mean
         linkQuality = updateLinkQualitySamples(validFrame ? LINK_QUALITY_MAX_VALUE : 0);
     }
@@ -617,7 +623,7 @@ FAST_CODE_NOINLINE void rxFrameCheck(timeUs_t currentTimeUs, timeDelta_t current
             const uint8_t frameStatus = rxRuntimeState.rcFrameStatusFn(&rxRuntimeState);
             DEBUG_SET(DEBUG_RX_SIGNAL_LOSS, 1, (frameStatus & RX_FRAME_FAILSAFE));  //!< Frame Failsafe Flag
             rxDataReceived = (frameStatus & RX_FRAME_COMPLETE) && !(frameStatus & (RX_FRAME_FAILSAFE | RX_FRAME_DROPPED));
-            setLinkQuality(rxDataReceived, currentDeltaTimeUs);
+            setLinkQuality(frameStatus, currentDeltaTimeUs);
             auxiliaryProcessingRequired |= (frameStatus & RX_FRAME_PROCESSING_REQUIRED);
         }
 
@@ -882,7 +888,7 @@ bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs)
     operatorControlValidSignal = validSignal;
     operatorControlUpdate(millis(), operatorControlFreshFrame, validSignal, rcRaw, rxChannelCount,
         rxConfig()->rx_min_usec, rxConfig()->rx_max_usec,
-        failsafeConfig()->failsafe_recovery_delay * MILLIS_PER_TENTH_SECOND);
+        failsafeConfig()->failsafe_recovery_delay * MILLIS_PER_TENTH_SECOND, rxGetLinkQualityPercent());
     operatorControlFreshFrame = false;
     if (operatorControlTakingOver()) {
         // Leave UpnGo landing before accepting all live AUX values.
@@ -1114,6 +1120,11 @@ DEFINE_SCALE_FN(scaleRangeLinkQuality, 0, LINK_QUALITY_MAX_VALUE, 0, 100)
 
 uint16_t rxGetLinkQualityPercent(void)
 {
+#if ENABLE_OPERATOR_CONTROL
+    if (linkQualitySource == LQ_SOURCE_NONE) {
+        return (linkQuality * 100U + LINK_QUALITY_MAX_VALUE / 2) / LINK_QUALITY_MAX_VALUE;
+    }
+#endif
     return (linkQualitySource == LQ_SOURCE_NONE) ? scaleRangeLinkQuality(linkQuality) : linkQuality;
 }
 #endif

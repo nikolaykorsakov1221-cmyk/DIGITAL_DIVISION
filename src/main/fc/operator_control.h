@@ -28,12 +28,18 @@
 #include "pg/pg.h"
 
 #define MLT_RULE_COUNT 8
-#define UPNGO_BOOT_DELAY_MS 30000U
-#define UPNGO_CLIMB_TIME_MS 60000U
+#define MLT_SELECTOR_TOLERANCE_US 25.0f
 #define UPNGO_CLIMB_THROTTLE 1650
 #define UPNGO_LAND_THROTTLE 1550
-#define UPNGO_MODE_AUX_INDEX 1
-#define UPNGO_MODE_VALUE 1900
+#define UPNGO_ARM_TIME_MIN 30
+#define UPNGO_ARM_TIME_MAX 600
+#define UPNGO_AIR_TIME_MIN 60
+#define UPNGO_AIR_TIME_MAX 600
+#define UPNGO_THROTTLE_MIN 999
+#define UPNGO_THROTTLE_MAX 2000
+#define UPNGO_THROTTLE_RAMP_MS 1500U
+#define UPNGO_LQ_MIN 40
+#define UPNGO_LQ_MAX 100
 
 typedef struct mltRule_s {
     uint8_t auxChannelIndex;
@@ -44,6 +50,11 @@ typedef struct operatorControlConfig_s {
     mltRule_t rules[MLT_RULE_COUNT];
     uint8_t stage1Forever;
     uint8_t upnGoEnabled;
+    uint16_t upnGoArmTime;
+    uint16_t upnGoAirTime;
+    uint16_t upnGoThrottle;
+    uint8_t upnGoLinkQuality;
+    uint8_t mltLearnChannel; // Zero disables learning; otherwise AUX index + 1.
 } operatorControlConfig_t;
 
 PG_DECLARE(operatorControlConfig_t, operatorControlConfig);
@@ -59,9 +70,11 @@ typedef enum {
 
 bool mltIsSelected(const float *raw, uint8_t count, uint16_t validMin, uint16_t validMax);
 bool mltParseRule(const char *text, unsigned *index, mltRule_t *rule);
+bool mltParseAux(const char *text, uint8_t *auxIndex);
 void operatorControlInit(const float *initialChannels);
 void operatorControlUpdate(uint32_t nowMs, bool freshFrame, bool validSignal,
-    const float *raw, uint8_t count, uint16_t validMin, uint16_t validMax, uint32_t recoveryMs);
+    const float *raw, uint8_t count, uint16_t validMin, uint16_t validMax, uint32_t recoveryMs,
+    uint16_t linkQuality);
 void operatorControlApply(float *channels, bool validSignal);
 void operatorControlOnArmed(uint32_t nowMs);
 void operatorControlOnDisarm(void);

@@ -576,6 +576,12 @@ if (crashFlipModeActive) {
 
 void disarm(flightLogDisarmReason_e reason)
 {
+#if ENABLE_OPERATOR_CONTROL
+    // The DD throttle lock applies to every disarm reason.
+    if (ARMING_FLAG(ARMED) && calculateThrottleStatus() != THROTTLE_LOW) {
+        return;
+    }
+#endif
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
     // Drop any MAVLink-commanded mode override so it can never persist into a
     // disarmed state and re-assert modes on the next arm.
@@ -660,8 +666,7 @@ void tryArm(void)
         // Only the deliberate absence of a transmitter is exempted.
         blockingFlags &= ~(ARMING_DISABLED_RX_FAILSAFE | ARMING_DISABLED_NOT_DISARMED | ARMING_DISABLED_ARM_SWITCH);
 #ifdef USE_ACC
-        if (!sensors(SENSOR_ACC) || !IS_RC_MODE_ACTIVE(BOXHORIZON)
-            || IS_RC_MODE_ACTIVE(BOXANGLE) || IS_RC_MODE_ACTIVE(BOXCRASHFLIP)
+        if (!sensors(SENSOR_ACC) || IS_RC_MODE_ACTIVE(BOXCRASHFLIP)
             || IS_RC_MODE_ACTIVE(BOXLAUNCHCONTROL) || IS_RC_MODE_ACTIVE(BOXPASSTHRU)
             || featureIsEnabled(FEATURE_3D) || isFixedWing()) {
             return;
@@ -1149,6 +1154,9 @@ void processRxModes(timeUs_t currentTimeUs)
     bool canUseHorizonMode = true;
     if ((IS_RC_MODE_ACTIVE(BOXANGLE)
         || failsafeIsActive()
+#if ENABLE_OPERATOR_CONTROL
+        || operatorControlIsAutonomous()
+#endif
 #ifdef USE_ALTITUDE_HOLD
         || FLIGHT_MODE(ALT_HOLD_MODE)
 #endif

@@ -474,6 +474,12 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
                     }
 #endif
                     if (failsafeShouldHaveCausedLandingByNow() || crashRecoveryModeActive() || !armed) {
+#if ENABLE_OPERATOR_CONTROL
+                        if (armed && calculateThrottleStatus() != THROTTLE_LOW) {
+                            // Keep landing until the global throttle lock allows disarm.
+                            break;
+                        }
+#endif
                         // to manually disarm while Landing, aux channels must be enabled
                         // note also that disarming via arm box must be possible during failsafe in rc_controls.c
                         // this should be blocked during signal not received periods, to avoid false disarms
@@ -556,7 +562,20 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
                 break;
 #endif
             case FAILSAFE_LANDED:
+#if ENABLE_OPERATOR_CONTROL
+                if (armed && receivingRxData && !IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
+                    failsafeState.phase = FAILSAFE_RX_LOSS_RECOVERED;
+                    reprocessState = true;
+                    break;
+                }
+#endif
                 disarm(DISARM_REASON_FAILSAFE);
+#if ENABLE_OPERATOR_CONTROL
+                if (ARMING_FLAG(ARMED)) {
+                    // A rejected disarm must not enter the disarmed monitoring state.
+                    break;
+                }
+#endif
                 setArmingDisabled(ARMING_DISABLED_FAILSAFE);
                 //  prevent accidently rearming by an intermittent rx link
                 failsafeState.receivingRxDataPeriod = millis() + failsafeState.receivingRxDataPeriodPreset;
