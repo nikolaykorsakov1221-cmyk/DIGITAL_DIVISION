@@ -71,14 +71,22 @@ protected:
         gyro.dev.busType_u.spi.csnPin = gyroCs;
         gyro.dev.callbackArg = (uintptr_t)&gyro;
         gyro.gyroModeSPI = GYRO_EXTI_INT_DMA;
-        gyro.segments[0] = {.u.buffers = {txBuf, rxBuf}, 15, true, mpuIntCallback};
-        gyro.segments[1] = {.u.link = {nullptr, nullptr}, 0, true, nullptr};
+        gyro.segments[0].u.buffers = {txBuf, rxBuf};
+        gyro.segments[0].len = 15;
+        gyro.segments[0].negateCS = true;
+        gyro.segments[0].callback = mpuIntCallback;
+        gyro.segments[1].u.link = {nullptr, nullptr};
+        gyro.segments[1].negateCS = true;
 
         memset(&other, 0, sizeof(other));
         other.bus = &spiBusDevice[0];
         other.busType_u.spi.csnPin = otherCs;
-        otherSegments[0] = {.u.buffers = {txBuf, nullptr}, 256, true, nullptr};
-        otherSegments[1] = {.u.link = {nullptr, nullptr}, 0, true, nullptr};
+        memset(otherSegments, 0, sizeof(otherSegments));
+        otherSegments[0].u.buffers = {txBuf, nullptr};
+        otherSegments[0].len = 256;
+        otherSegments[0].negateCS = true;
+        otherSegments[1].u.link = {nullptr, nullptr};
+        otherSegments[1].negateCS = true;
     }
 
     bool gyroInFlight() const

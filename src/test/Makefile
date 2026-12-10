@@ -527,6 +527,12 @@ msp_reboot_unittest_LDFLAGS := -Wl,-dead_strip
 else
 msp_reboot_unittest_LDFLAGS := -Wl,--gc-sections
 endif
+ifdef MINGW
+# PE unwind records keep unrelated MSP sections alive. This C-only fixture uses
+# no exceptions; use the matching non-SEH setjmp path in the reset test.
+msp_reboot_unittest_C_FLAGS += -fno-unwind-tables -fno-asynchronous-unwind-tables
+msp_reboot_unittest_DEFINES += __USE_MINGW_SETJMP_NON_SEH=1
+endif
 
 osd_unittest_SRC := \
 		$(USER_DIR)/osd/osd.c \
@@ -1255,6 +1261,10 @@ COMMON_FLAGS = \
 	-isystem $(GTEST_DIR)/inc \
 	-MMD -MP \
 	-pipe
+
+ifdef MINGW
+COMMON_FLAGS += -mno-ms-bitfields -include $(TEST_DIR)/windows_host.h
+endif
 
 CC_VERSION = $(shell $(CC) -dumpversion)
 CXX_VERSION = $(shell $(CXX) -dumpversion)
