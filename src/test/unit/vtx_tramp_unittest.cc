@@ -52,10 +52,11 @@ static serialPort_t port;
 static std::deque<uint8_t> incoming;
 static std::vector<uint16_t> frequencyCommands;
 static timeUs_t now;
-static uint16_t deviceFrequency = 3250;
+static uint16_t deviceFrequency = 3190;
 static uint16_t devicePower = 100;
-static uint16_t deviceMin = 3060;
-static uint16_t deviceMax = 3480;
+// The user's VTX reports 5.8 GHz limits while operating at 3.2 GHz.
+static uint16_t deviceMin = 5100;
+static uint16_t deviceMax = 6000;
 static uint8_t deviceLock;
 
 static uint8_t checksum(const uint8_t *frame)
@@ -233,8 +234,8 @@ TEST(VtxTrampIntegration, DumpRulesReachWireBeforeAndAfterArm)
 
     vtxTrampDiagnostics_t diagnostics;
     vtxTrampGetDiagnostics(&diagnostics);
-    EXPECT_EQ(3060, diagnostics.minFrequency);
-    EXPECT_EQ(3480, diagnostics.maxFrequency);
+    EXPECT_EQ(5100, diagnostics.minFrequency);
+    EXPECT_EQ(6000, diagnostics.maxFrequency);
     EXPECT_EQ(3210, diagnostics.currentFrequency);
     EXPECT_EQ(3210, diagnostics.requestedFrequency);
     EXPECT_TRUE(diagnostics.requestedFrequencyValid);
@@ -242,24 +243,57 @@ TEST(VtxTrampIntegration, DumpRulesReachWireBeforeAndAfterArm)
     EXPECT_EQ(3210, diagnostics.lastFrequencyCommand);
     EXPECT_GT(diagnostics.responses, 0U);
 
-    // Ready means queries succeeded, even when the device reports an unsuitable range.
-    deviceMin = 5000;
-    deviceMax = 5999;
-    reply('r');
-    process();
-    const size_t beforeRejected = frequencyCommands.size();
-    pilot(1450, 2000);
-    process();
-    vtxTrampGetDiagnostics(&diagnostics);
-    EXPECT_TRUE(vtxCommonDeviceIsReady(vtxCommonDevice()));
-    EXPECT_EQ(3230, diagnostics.requestedFrequency);
-    EXPECT_FALSE(diagnostics.requestedFrequencyValid);
-    EXPECT_EQ(3210, diagnostics.configuredFrequency);
-    EXPECT_EQ(beforeRejected, frequencyCommands.size());
+    // Reproduce both test2 snapshots with the exact received AUX values.
+    for (const auto &sample : {std::array<unsigned, 2>{1032, 3170}, {1969, 3310}}) {
+        const size_t before = frequencyCommands.size();
+        pilot(sample[0], 1937, 1000);
+        process();
+        vtxTrampGetDiagnostics(&diagnostics);
+        EXPECT_TRUE(vtxCommonDeviceIsReady(vtxCommonDevice()));
+        EXPECT_TRUE(diagnostics.requestedFrequencyValid);
+        EXPECT_EQ(sample[1], diagnostics.requestedFrequency);
+        EXPECT_EQ(sample[1], diagnostics.configuredFrequency);
+        EXPECT_EQ(sample[1], diagnostics.currentFrequency);
+        ASSERT_GT(frequencyCommands.size(), before);
+        EXPECT_EQ(sample[1], frequencyCommands.back());
+        EXPECT_EQ(sample[1], deviceFrequency);
+    }
 
+    // Only nonzero entries in active CUSTOM bands can override device limits.
+    const auto expectRejected = [&](uint16_t frequency) {
+        vtxCommonSetFrequency(vtxCommonDevice(), frequency);
+        vtxTrampGetDiagnostics(&diagnostics);
+        EXPECT_EQ(frequency, diagnostics.requestedFrequency);
+        EXPECT_FALSE(diagnostics.requestedFrequencyValid);
+        EXPECT_EQ(3310, diagnostics.configuredFrequency);
+    };
+    expectRejected(3201); // Not in the table.
+    vtxTableFrequency[3][7] = 0;
+    expectRejected(0); // Disabled table entry.
+    vtxTableFrequency[3][7] = frequencies[3][7];
+    vtxTableIsFactoryBand[2] = true;
+    expectRejected(3170);
+    vtxTableIsFactoryBand[2] = false;
+    vtxTableFrequency[4][0] = 3000;
+    expectRejected(3000); // Outside the configured band count.
+    vtxTableChannelCount = 7;
+    expectRejected(3310); // Outside the configured channel count.
+    vtxTableChannelCount = 8;
+    vtxTableBandCount = 0;
+    expectRejected(3170);
+    vtxTableBandCount = 4;
+
+    // Frequencies inside the reported limits still work without a table entry.
+    vtxCommonSetFrequency(vtxCommonDevice(), 5800);
+    vtxTrampGetDiagnostics(&diagnostics);
+    EXPECT_TRUE(diagnostics.requestedFrequencyValid);
+    EXPECT_EQ(5800, diagnostics.configuredFrequency);
+
+    // Devices with correct limits still use the same protocol path.
     deviceMin = 3060;
     deviceMax = 3480;
     reply('r');
+    pilot(1450, 2000);
     process();
     EXPECT_EQ(3230, deviceFrequency);
 

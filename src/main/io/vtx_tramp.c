@@ -562,6 +562,22 @@ static void vtxTrampSetFreq(vtxDevice_t *vtxDevice, uint16_t freq)
         freqValid = (freq >= VTX_TRAMP_MIN_FREQUENCY_MHZ && freq <= VTX_TRAMP_MAX_FREQUENCY_MHZ);
     }
 
+#if ENABLE_OPERATOR_CONTROL && defined(USE_VTX_TABLE)
+    // Some non-5.8 GHz devices report 5.8 GHz limits. Trust explicit CUSTOM entries.
+    if (!freqValid && freq != 0) {
+        for (int band = 0; band < vtxTableBandCount && band < VTX_TABLE_MAX_BANDS && !freqValid; band++) {
+            if (!vtxTableIsFactoryBand[band]) {
+                for (int channel = 0; channel < vtxTableChannelCount && channel < VTX_TABLE_MAX_CHANNELS; channel++) {
+                    if (vtxTableFrequency[band][channel] == freq) {
+                        freqValid = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+#endif // ENABLE_OPERATOR_CONTROL && USE_VTX_TABLE
+
 #if ENABLE_OPERATOR_CONTROL
     trampRequestedFrequency = freq;
     trampRequestedFrequencyValid = freqValid;
