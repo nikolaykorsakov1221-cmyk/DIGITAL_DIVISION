@@ -49,6 +49,9 @@ extern "C" {
     #include "io/serial_feature_map.h"
     #include "io/vtx.h"
     #include "io/vtx_control.h"
+    #include "io/vtx_tramp.h"
+    #include "pg/vtx_table.h"
+    #include "drivers/vtx_table.h"
     #include "msp/msp.h"
     #include "msp/msp_box.h"
     #include "osd/osd.h"
@@ -120,6 +123,7 @@ extern "C" {
     PG_REGISTER(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 0);
     PG_REGISTER(gpsRescueConfig_t, gpsRescueConfig, PG_GPS_RESCUE, 0);
     PG_REGISTER(vtxConfig_t, vtxConfig, PG_VTX_CONFIG, 1);
+    PG_REGISTER(vtxSettingsConfig_t, vtxSettingsConfig, PG_VTX_SETTINGS_CONFIG, 1);
 
     PG_REGISTER_WITH_RESET_FN(int8_t, unitTestData, PG_RESERVED_FOR_TESTING_1, 0);
     PG_REGISTER(unitTest32_t, unitTest32Data, PG_RESERVED_FOR_TESTING_2, 0);
@@ -655,6 +659,9 @@ TEST(CLIUnittest, DdMltAcceptsZeroBasedAuxAndRejectsInvalidArguments)
 
 TEST(CLIUnittest, VtxAcceptsFortyRulesAndExportsTheLastOne)
 {
+    vtxTableConfigMutable()->bands = 5;
+    vtxTableConfigMutable()->channels = 8;
+    vtxTableConfigMutable()->powerLevels = 3;
     ASSERT_EQ(40, MAX_CHANNEL_ACTIVATION_CONDITION_COUNT);
     char buf[128];
     cliExecuteCommand("vtx 39 1 5 8 3 1800 2100", buf, sizeof(buf));
@@ -675,6 +682,66 @@ TEST(CLIUnittest, VtxAcceptsFortyRulesAndExportsTheLastOne)
     cliOutputReset();
     cliExecuteCommand("vtx", buf, sizeof(buf));
     EXPECT_NE(nullptr, strstr(cliOutput, "vtx 39 1 5 8 3 1800 2100"));
+}
+
+static const vtxVTable_t diagnosticVTable = {
+    nullptr,
+    [](const vtxDevice_t *) { return VTXDEV_TRAMP; },
+    [](const vtxDevice_t *) { return true; },
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    [](const vtxDevice_t *, uint16_t *frequency) { *frequency = 3250; return true; },
+    [](const vtxDevice_t *, unsigned *status) { *status = 0; return true; },
+    [](const vtxDevice_t *, uint16_t *, uint16_t *) -> uint8_t { return 0; },
+    nullptr,
+};
+static vtxDevice_t diagnosticDevice = { &diagnosticVTable };
+
+TEST(CLIUnittest, VtxInfoReportsRejectedFrequencyWithoutChangingSettings)
+{
+    vtxCommonSetDevice(&diagnosticDevice);
+    vtxSettingsConfigMutable()->band = 3;
+    vtxSettingsConfigMutable()->channel = 1;
+    vtxSettingsConfigMutable()->power = 2;
+    vtxTableBandCount = 4;
+    vtxTableChannelCount = 8;
+    vtxTableFrequency[2][0] = 3170;
+    const auto before = *vtxSettingsConfig();
+    const auto rulesBefore = *vtxConfig();
+    char buf[2048];
+    cliOutputReset();
+    cliExecuteCommand("vtx_info", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "device type 4 ready 1"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "target band 3 channel 1 power 2 frequency 3170"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "tramp reported_limits 5000 5999"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "tramp requested 3170 accepted 0 configured 3250 current 3250"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "frequency_commands_queued 0"));
+    EXPECT_EQ(0, memcmp(&before, vtxSettingsConfig(), sizeof(before)));
+    EXPECT_EQ(0, memcmp(&rulesBefore, vtxConfig(), sizeof(rulesBefore)));
+    vtxCommonSetDevice(nullptr);
+}
+
+TEST(CLIUnittest, VtxInfoHandlesMissingDevice)
+{
+    vtxCommonSetDevice(nullptr);
+    char buf[128];
+    cliOutputReset();
+    cliExecuteCommand("vtx_info", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "NO VTX"));
+}
+
+extern "C" {
+float rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT];
+bool isRangeActive(uint8_t, const channelRange_t *) { return false; }
+bool IS_RC_MODE_ACTIVE(boxId_e) { return false; }
+void vtxTrampGetDiagnostics(vtxTrampDiagnostics_t *diagnostics)
+{
+    *diagnostics = {};
+    diagnostics->minFrequency = 5000;
+    diagnostics->maxFrequency = 5999;
+    diagnostics->requestedFrequency = 3170;
+    diagnostics->configuredFrequency = 3250;
+    diagnostics->currentFrequency = 3250;
+}
 }
 
 // An inline comment must not be read as the 'nosave' argument: processCharacter() strips the

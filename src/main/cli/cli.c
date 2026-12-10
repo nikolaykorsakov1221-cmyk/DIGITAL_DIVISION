@@ -134,6 +134,9 @@ bool cliMode = false;
 #include "io/usb_msc.h"
 #include "io/vtx_control.h"
 #include "io/vtx.h"
+#if ENABLE_OPERATOR_CONTROL && defined(USE_VTX_TRAMP)
+#include "io/vtx_tramp.h"
+#endif // ENABLE_OPERATOR_CONTROL && USE_VTX_TRAMP
 
 #include "msp/msp.h"
 #include "msp/msp_box.h"
@@ -4022,6 +4025,42 @@ RAM_CODE static void cliVtxInfo(const char *cmdName, char *cmdline)
     uint16_t powers[VTX_TABLE_MAX_POWER_LEVELS];
     vtxDevice_t *vtxDevice = vtxCommonDevice();
     if (vtxDevice) {
+#if ENABLE_OPERATOR_CONTROL
+        const vtxSettingsConfig_t *settings = vtxSettingsConfig();
+        const uint16_t targetFrequency = settings->band
+            ? vtxCommonLookupFrequency(vtxDevice, settings->band, settings->channel) : settings->freq;
+        uint16_t deviceFrequency = 0;
+        const bool frequencyKnown = vtxCommonGetFrequency(vtxDevice, &deviceFrequency);
+        unsigned status = 0;
+        const bool statusKnown = vtxCommonGetStatus(vtxDevice, &status);
+        cliPrintLine("VTX exchange is paused in CLI. Switch AUX before entering CLI.");
+        cliPrintLinef("device type %u ready %u", vtxCommonGetDeviceType(vtxDevice), vtxCommonDeviceIsReady(vtxDevice));
+        cliPrintLinef("target band %u channel %u power %u frequency %u", settings->band, settings->channel, settings->power, targetFrequency);
+        cliPrintLinef("device frequency %u known %u status %u known %u", deviceFrequency, frequencyKnown, status, statusKnown);
+        cliPrintLinef("control_disabled %u mlt_allows_pilot %u", IS_RC_MODE_ACTIVE(BOXVTXCONTROLDISABLE), operatorControlAllowsPilot());
+        for (unsigned i = 0; i < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT; i++) {
+            const vtxChannelActivationCondition_t *rule = vtxActivationCondition(vtxConfig(), i);
+            if (isRangeActive(rule->auxChannelIndex, &rule->range)) {
+                cliPrintLinef("active rule %u AUX%u value %u band %u channel %u power %u",
+                    i, rule->auxChannelIndex + 1, (unsigned)lrintf(rcNormToUs(rcGetChannel(rule->auxChannelIndex + NON_AUX_CHANNEL_COUNT))),
+                    rule->band, rule->channel, rule->power);
+            }
+        }
+#if defined(USE_VTX_TRAMP)
+        if (vtxCommonGetDeviceType(vtxDevice) == VTXDEV_TRAMP) {
+            vtxTrampDiagnostics_t diagnostics;
+            vtxTrampGetDiagnostics(&diagnostics);
+            cliPrintLinef("tramp reported_limits %u %u", diagnostics.minFrequency, diagnostics.maxFrequency);
+            cliPrintLinef("tramp requested %u accepted %u configured %u current %u",
+                diagnostics.requestedFrequency, diagnostics.requestedFrequencyValid,
+                diagnostics.configuredFrequency, diagnostics.currentFrequency);
+            cliPrintLinef("tramp control_mode %u state %u retries %u",
+                diagnostics.controlMode, diagnostics.state, diagnostics.retries);
+            cliPrintLinef("tramp frequency_commands_queued %u last_frequency_command %u valid_responses %u",
+                diagnostics.frequencyCommands, diagnostics.lastFrequencyCommand, diagnostics.responses);
+        }
+#endif // USE_VTX_TRAMP
+#endif // ENABLE_OPERATOR_CONTROL
         uint8_t level_count = vtxCommonGetVTXPowerLevels(vtxDevice, levels, powers);
 
         if (level_count) {
@@ -9024,7 +9063,11 @@ const clicmd_t cmdTable[] = {
 #endif
 #endif
 #ifdef USE_VTX_TABLE
+#if ENABLE_OPERATOR_CONTROL
+    CLI_COMMAND_DEF("vtx_info", "vtx diagnostics and power levels", NULL, cliVtxInfo),
+#else
     CLI_COMMAND_DEF("vtx_info", "vtx power config dump", NULL, cliVtxInfo),
+#endif // ENABLE_OPERATOR_CONTROL
     CLI_COMMAND_DEF("vtxtable", "vtx frequency table", "<band> <bandname> <bandletter> [FACTORY|CUSTOM] <freq> ... <freq>\r\n", cliVtxTable),
 #endif
 #if ENABLE_FLIGHT_PLAN

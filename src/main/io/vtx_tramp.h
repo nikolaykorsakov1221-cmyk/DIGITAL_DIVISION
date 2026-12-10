@@ -31,3 +31,22 @@ bool vtxTrampInit(void);
 
 uint16_t vtxTrampGetCurrentActualPower(void);
 uint16_t vtxTrampGetCurrentTemp(void);
+
+#if ENABLE_OPERATOR_CONTROL
+typedef struct vtxTrampDiagnostics_s {
+    uint16_t minFrequency;
+    uint16_t maxFrequency;
+    uint16_t currentFrequency;
+    uint16_t configuredFrequency;
+    uint16_t requestedFrequency;
+    uint16_t lastFrequencyCommand;
+    uint32_t frequencyCommands;
+    uint32_t responses;
+    uint8_t requestedFrequencyValid;
+    uint8_t controlMode;
+    uint8_t state;
+    uint8_t retries;
+} vtxTrampDiagnostics_t;
+
+void vtxTrampGetDiagnostics(vtxTrampDiagnostics_t *diagnostics);
+#endif // ENABLE_OPERATOR_CONTROL

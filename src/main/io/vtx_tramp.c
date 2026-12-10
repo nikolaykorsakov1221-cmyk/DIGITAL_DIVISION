@@ -136,6 +136,15 @@ static trampReceiveState_e trampReceiveState = S_WAIT_LEN;
 // Receive buffer index
 static int trampReceivePos = 0;
 
+#if ENABLE_OPERATOR_CONTROL
+// Read-only diagnostics. These values do not change protocol decisions.
+static uint16_t trampRequestedFrequency;
+static uint16_t trampLastFrequencyCommand;
+static uint32_t trampFrequencyCommands;
+static uint32_t trampResponses;
+static bool trampRequestedFrequencyValid;
+#endif // ENABLE_OPERATOR_CONTROL
+
 // Last action time
 static timeUs_t trampLastTimeUs = 0;
 
@@ -171,6 +180,12 @@ static void trampSendU16(uint8_t cmd, uint16_t param)
     trampReqBuffer[3] = (param >> 8) & 0xff;
     trampReqBuffer[14] = trampChecksum(trampReqBuffer);
     serialWriteBuf(trampSerialPort, trampReqBuffer, 16);
+#if ENABLE_OPERATOR_CONTROL
+    if (cmd == 'F') {
+        trampLastFrequencyCommand = param;
+        trampFrequencyCommands++;
+    }
+#endif // ENABLE_OPERATOR_CONTROL
 }
 
 // Send command to device
@@ -298,6 +313,9 @@ static char trampReceive(void)
 
                         // Check response valid else keep on reading
                         if (r != 0) {
+#if ENABLE_OPERATOR_CONTROL
+                            trampResponses++;
+#endif // ENABLE_OPERATOR_CONTROL
                             return r;
                         }
                     }
@@ -544,6 +562,11 @@ static void vtxTrampSetFreq(vtxDevice_t *vtxDevice, uint16_t freq)
         freqValid = (freq >= VTX_TRAMP_MIN_FREQUENCY_MHZ && freq <= VTX_TRAMP_MAX_FREQUENCY_MHZ);
     }
 
+#if ENABLE_OPERATOR_CONTROL
+    trampRequestedFrequency = freq;
+    trampRequestedFrequencyValid = freqValid;
+#endif // ENABLE_OPERATOR_CONTROL
+
     // Is frequency valid?
     if (freqValid) {
         // Yes, set freq
@@ -697,5 +720,25 @@ uint16_t vtxTrampGetCurrentTemp(void)
 {
     return trampCurTemp;
 }
+
+#if ENABLE_OPERATOR_CONTROL
+void vtxTrampGetDiagnostics(vtxTrampDiagnostics_t *diagnostics)
+{
+    *diagnostics = (vtxTrampDiagnostics_t) {
+        .minFrequency = trampRFFreqMin,
+        .maxFrequency = trampRFFreqMax,
+        .currentFrequency = trampCurFreq,
+        .configuredFrequency = trampConfFreq,
+        .requestedFrequency = trampRequestedFrequency,
+        .lastFrequencyCommand = trampLastFrequencyCommand,
+        .frequencyCommands = trampFrequencyCommands,
+        .responses = trampResponses,
+        .requestedFrequencyValid = trampRequestedFrequencyValid,
+        .controlMode = trampCurControlMode,
+        .state = trampStatus,
+        .retries = trampRetryCount,
+    };
+}
+#endif // ENABLE_OPERATOR_CONTROL
 
 #endif // VTX_TRAMP

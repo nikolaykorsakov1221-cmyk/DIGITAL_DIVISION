@@ -291,6 +291,9 @@ blackbox_encoding_unittest_SRC :=  \
 
 cli_unittest_SRC := \
         $(USER_DIR)/fc/operator_control.c \
+        $(USER_DIR)/drivers/vtx_common.c \
+        $(USER_DIR)/drivers/vtx_table.c \
+        $(USER_DIR)/pg/vtx_table.c \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/printf.c \
@@ -309,6 +312,9 @@ cli_unittest_SRC := \
 cli_unittest_DEFINES := \
         ENABLE_OPERATOR_CONTROL=1 \
         USE_VTX_CONTROL= \
+        USE_VTX_COMMON= \
+        USE_VTX_TABLE= \
+        USE_VTX_TRAMP= \
 		USE_OSD= \
 		USE_CLI= \
 		USE_MSP_CLI_COMMAND= \
@@ -1154,6 +1160,26 @@ rx_spi_expresslrs_telemetry_unittest_DEFINES := \
 		USE_RX_EXPRESSLRS= \
 		USE_GPS= \
 		USE_MSP_OVER_TELEMETRY= \
+
+vtx_tramp_unittest_SRC := \
+        $(USER_DIR)/fc/operator_control.c \
+        $(USER_DIR)/fc/rc_modes.c \
+        $(USER_DIR)/fc/runtime_config.c \
+        $(USER_DIR)/common/bitarray.c \
+        $(USER_DIR)/common/streambuf.c \
+        $(USER_DIR)/drivers/vtx_common.c \
+        $(USER_DIR)/drivers/vtx_table.c \
+        $(USER_DIR)/pg/vtx_table.c \
+        $(USER_DIR)/io/vtx_control.c \
+        $(USER_DIR)/io/vtx.c \
+        $(USER_DIR)/io/vtx_tramp.c
+
+vtx_tramp_unittest_DEFINES := \
+        ENABLE_OPERATOR_CONTROL=1 \
+        USE_VTX_COMMON= \
+        USE_VTX_CONTROL= \
+        USE_VTX_TABLE= \
+        USE_VTX_TRAMP=
 
 vtx_msp_unittest_SRC := \
         $(USER_DIR)/pg/pg.c \
